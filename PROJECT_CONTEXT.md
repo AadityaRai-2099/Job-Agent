@@ -1,0 +1,36 @@
+# Job Application Agent - Project Context
+
+## What it does
+User uploads base resumes (one per track: AI/ML, Frontend/Web, Full-Stack) and sets job preferences. The agent finds jobs
+(JobSpy), stores them in SQLite, scores resume-to-job fit with grounded LLM scoring, runs an ATS keyword pass on the
+best-matching track's resume, renders a PDF, and queues it for **human approval** before anything is submitted.
+
+## Locked decisions
+- Submission always passes a human approval gate in the UI. No logging into LinkedIn/Indeed; no job-site credentials stored.
+- Job discovery: JobSpy scraping (expect rate limits/blocks -> Phase 3 must handle throttling and partial failure).
+- Matching: LLM-only structured scoring with strict grounding. Score design deferred.
+- Tailoring never rewrites resume content. It canonicalizes keywords the resume already contains (java -> Java) and
+  *flags* missing JD keywords for the user. Layout formatting comes later.
+- Privacy: name/email/phone/links are entered once at sign-up, stored encrypted in `pii_vault`, stripped from resumes
+  before any Gemini call, and merged back only at approval time. Resume JSON in the DB is PII-free by construction.
+- Tracks never mix: each track has its own Pydantic schema + PyMuPDF extraction config (`backend/resume_schemas/`).
+- Every table carries `user_id`; registration closes after the first user.
+
+## Phases (each must pass its validation + security gate before the next starts)
+| # | Phase | Status |
+|---|-------|--------|
+| 1 | Backend foundation: SQLite schema, auth, PII vault, per-track schemas, resume-profile CRUD | **built, 78 tests passing** |
+| 2 | Resume parsing: upload, PyMuPDF extraction per track, redaction, Gemini structured parse, leak check | next |
+| 3 | Job discovery: JobSpy, SHA-256 dedup, storage | |
+| 4 | Matching: route job -> best track, grounded scoring | |
+| 5 | Tailoring: ATS keyword scan/canonicalization, PDF render | |
+| 6 | Orchestrator + approval-gated submitter | |
+| 7 | React frontend | |
+
+## Run
+```
+pip install -r requirements.txt
+python scripts/gen_env.py          # creates .env with a fresh PII_ENCRYPTION_KEY (back it up!)
+uvicorn backend.main:create_app --factory --reload
+python -m pytest
+```
