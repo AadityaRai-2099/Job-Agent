@@ -32,3 +32,15 @@ def test_secure_defaults_and_secret_not_in_repr():
     s = load_settings({"PII_ENCRYPTION_KEY": KEY, "GEMINI_API_KEY": "sekret"})
     assert s.enable_docs is False and s.allowed_origins == ("http://localhost:5173",)
     assert KEY not in repr(s) and "sekret" not in repr(s)
+
+
+def test_gemini_model_blank_means_none_and_limits_have_defaults():
+    s = load_settings({"PII_ENCRYPTION_KEY": KEY, "GEMINI_MODEL": "", "GEMINI_API_KEY": ""})
+    assert s.gemini_model is None and s.gemini_api_key is None
+    assert s.max_pdf_pages == 5 and s.max_upload_bytes == 5 * 1024 * 1024 and s.gemini_max_retries == 2
+    assert load_settings({"PII_ENCRYPTION_KEY": KEY, "GEMINI_MODEL": "my-model"}).gemini_model == "my-model"
+
+
+def test_upload_limits_validated():
+    with pytest.raises(ConfigError):
+        load_settings({"PII_ENCRYPTION_KEY": KEY, "MAX_PDF_PAGES": "0"})

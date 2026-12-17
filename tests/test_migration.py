@@ -1,0 +1,43 @@
+import sqlite3
+
+from backend import database as db
+
+V1_RESUME_TABLE = """
+CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO schema_meta VALUES ('schema_version', '1');
+CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE resume_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_tag TEXT NOT NULL, label TEXT NOT NULL, target_roles TEXT NOT NULL DEFAULT '[]',
+    anonymized_profile_json TEXT NOT NULL, source_pdf_path TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+INSERT INTO users VALUES (1, 'asha', 'x', '2026-01-01T00:00:00+00:00');
+INSERT INTO resume_profiles VALUES (1, 1, 'ai_ml', 'Old resume', '[]', '{"summary": "legacy content"}', NULL, 1,
+    '2026-01-02T00:00:00+00:00', '2026-01-02T00:00:00+00:00');
+"""
+
+
+def test_v1_database_migrates_without_losing_resume_content(tmp_path):
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(V1_RESUME_TABLE)
+    conn.commit()
+    conn.close()
+
+    db.init_db(path)
+    db.init_db(path)  # idempotent
+
+    conn = db.connect(path)
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(resume_profiles)")}
+    assert "anonymized_profile_json" not in cols and "source_pdf_path" not in cols
+    v = db.get_active_version(conn, 1, 1)
+    assert v["version_no"] == 1 and v["status"] == "confirmed" and "legacy content" in v["anonymized_profile_json"]
+    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "2"
+    assert conn.execute("select count(*) from resume_profile_versions").fetchone()[0] == 1
+
+
+def test_fresh_database_starts_at_v2(tmp_path):
+    db.init_db(tmp_path / "new.db")
+    conn = db.connect(tmp_path / "new.db")
+    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "2"

@@ -15,9 +15,29 @@ PII = {
 CREDS = {"username": "asha", "password": "correct-horse-battery"}
 
 
+class FakeLLM:
+    """Records every (system, user) payload; replies from a queue, or a default grounded AI/ML answer."""
+
+    def __init__(self, replies=None):
+        self.calls: list[tuple[str, str]] = []
+        self.replies = list(replies) if replies is not None else None
+
+    def generate_json(self, system, user):
+        self.calls.append((system, user))
+        if self.replies is None:
+            import json
+            from resume_text import GOOD_AI_ML_REPLY
+            return json.dumps(GOOD_AI_ML_REPLY)
+        reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply if isinstance(reply, str) else __import__("json").dumps(reply)
+
+
 def make_settings(tmp_path, **kw):
     base = dict(pii_encryption_key=Fernet.generate_key().decode(), db_path=tmp_path / "agent.db",
-                storage_dir=tmp_path, allowed_origins=("http://localhost:5173",))
+                storage_dir=tmp_path, allowed_origins=("http://localhost:5173",),
+                gemini_api_key="test-key", gemini_model="test-model", gemini_max_retries=2)
     base.update(kw)
     return Settings(**base)
 
@@ -28,8 +48,13 @@ def settings(tmp_path):
 
 
 @pytest.fixture
-def app(settings):
-    return create_app(settings)
+def llm():
+    return FakeLLM()
+
+
+@pytest.fixture
+def app(settings, llm):
+    return create_app(settings, llm=llm)
 
 
 @pytest.fixture

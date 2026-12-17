@@ -22,6 +22,7 @@ class TrackSpec:
     # Phase 2 (PyMuPDF): heading aliases to locate each section, and terms to prioritize when pulling content.
     section_aliases: dict[str, tuple[str, ...]]
     focus_keywords: tuple[str, ...]
+    schema_version: str = "1"  # bump when the schema changes; stored on every resume version
 
 
 _COMMON_ALIASES = {

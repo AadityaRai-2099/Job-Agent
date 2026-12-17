@@ -28,7 +28,12 @@ class Settings:
     login_max_attempts: int = 5
     login_window_seconds: int = 900
     enable_docs: bool = False
-    gemini_api_key: str | None = field(default=None, repr=False)  # required from Phase 2
+    gemini_api_key: str | None = field(default=None, repr=False)
+    gemini_model: str | None = None  # blank on purpose: the user fills GEMINI_MODEL in .env
+    gemini_max_retries: int = 2
+    max_upload_bytes: int = 5 * 1024 * 1024
+    max_pdf_pages: int = 5
+    pdf_timeout_seconds: int = 20
 
 
 def _bool(env: Mapping[str, str], name: str, default: bool) -> bool:
@@ -79,4 +84,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         login_window_seconds=_int(env, "LOGIN_WINDOW_SECONDS", 900, 10, 86400),
         enable_docs=_bool(env, "ENABLE_DOCS", False),
         gemini_api_key=(env.get("GEMINI_API_KEY") or "").strip() or None,
+        gemini_model=(env.get("GEMINI_MODEL") or "").strip() or None,
+        gemini_max_retries=_int(env, "GEMINI_MAX_RETRIES", 2, 0, 5),
+        max_upload_bytes=_int(env, "MAX_UPLOAD_BYTES", 5 * 1024 * 1024, 1024, 50 * 1024 * 1024),
+        max_pdf_pages=_int(env, "MAX_PDF_PAGES", 5, 1, 30),
+        pdf_timeout_seconds=_int(env, "PDF_TIMEOUT_SECONDS", 20, 1, 120),
     )

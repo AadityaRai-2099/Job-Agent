@@ -20,17 +20,23 @@ best-matching track's resume, renders a PDF, and queues it for **human approval*
 | # | Phase | Status |
 |---|-------|--------|
 | 1 | Backend foundation: SQLite schema, auth, PII vault, per-track schemas, resume-profile CRUD | **built, 78 tests passing** |
-| 2 | Resume parsing: upload, PyMuPDF extraction per track, redaction, Gemini structured parse, leak check | next |
-| 3 | Job discovery: JobSpy, SHA-256 dedup, storage | |
+| 2 | Resume parsing: upload, PyMuPDF extraction per track, redaction, Gemini structured parse, grounding, versioned drafts | **built, 143 tests passing; needs your first live Gemini run** |
+| 3 | Job discovery: JobSpy, SHA-256 dedup, storage | next |
 | 4 | Matching: route job -> best track, grounded scoring | |
 | 5 | Tailoring: ATS keyword scan/canonicalization, PDF render | |
 | 6 | Orchestrator + approval-gated submitter | |
 | 7 | React frontend | |
 
+## Resume versions
+Every upload/edit creates an immutable draft version. Exactly one version per profile is `confirmed` (active) and only that one is
+read downstream (`database.get_active_version`). Older versions are kept, never read unless you ask for history or restore one.
+Original PDFs and filenames are never stored (SHA-256 only).
+
 ## Run
 ```
 pip install -r requirements.txt
 python scripts/gen_env.py          # creates .env with a fresh PII_ENCRYPTION_KEY (back it up!)
+# then fill GEMINI_API_KEY and GEMINI_MODEL in .env (GEMINI_MODEL is blank on purpose)
 uvicorn backend.main:create_app --factory --reload
 python -m pytest
 ```

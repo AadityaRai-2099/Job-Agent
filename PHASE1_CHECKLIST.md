@@ -1,3 +1,5 @@
+> Superseded in part by Phase 2: manual JSON creation now makes a *draft* version, and resume content lives in `resume_profile_versions`. See PHASE2_CHECKLIST.md.
+
 # Phase 1 - Validation & Security Gate
 
 Run `python -m pytest` - 78 tests, all passing at hand-off. Sign-off = you accept the controls and the known limits below.

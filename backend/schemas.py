@@ -82,6 +82,7 @@ Role = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 
 class ResumeProfileCreate(ApiModel):
+    """Manual JSON path (dev/testing). Creates the profile with version 1 as a DRAFT."""
     track_tag: TrackTag
     label: Label
     target_roles: Annotated[list[Role], Field(max_length=10)] = []
@@ -89,11 +90,21 @@ class ResumeProfileCreate(ApiModel):
     is_active: bool = True
 
 
-class ResumeProfileUpdate(ApiModel):  # track_tag is immutable: a profile never changes track
+class ResumeProfileMetaUpdate(ApiModel):  # track_tag is immutable; content changes go through versions
     label: Label | None = None
     target_roles: Annotated[list[Role], Field(max_length=10)] | None = None
-    parsed_json: dict[str, Any] | None = None
     is_active: bool | None = None
+
+
+class VersionCreate(ApiModel):
+    parsed_json: dict[str, Any]
+
+
+class UploadMeta(ApiModel):
+    track_tag: TrackTag
+    label: Label | None = None
+    target_roles: Annotated[list[Role], Field(max_length=10)] = []
+    profile_id: int | None = None
 
 
 class ResumeProfileOut(ApiModel):
@@ -101,8 +112,25 @@ class ResumeProfileOut(ApiModel):
     track_tag: str
     label: str
     target_roles: list[str]
-    parsed_json: dict[str, Any]
-    source_pdf_path: str | None
     is_active: bool
+    active_version_no: int | None          # the confirmed version, if any
+    parsed_json: dict[str, Any] | None     # content of the ACTIVE version only
+    latest_version_no: int | None
+    latest_status: str | None
     created_at: str
     updated_at: str
+
+
+class VersionSummary(ApiModel):
+    profile_id: int
+    version_no: int
+    status: str
+    schema_version: str
+    parser_meta: dict[str, Any]
+    created_at: str
+    confirmed_at: str | None = None
+    duplicate: bool = False
+
+
+class VersionOut(VersionSummary):
+    parsed_json: dict[str, Any]

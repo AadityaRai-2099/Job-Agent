@@ -33,12 +33,22 @@ def _url_core(u: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", u.strip().lower()).rstrip("/")
 
 
+# Short list of name tokens that are ordinary English words; matching them alone would cause false alarms.
+NAME_TOKEN_STOPLIST = {"will", "mark", "hope", "grace", "rose", "june", "dawn", "faith", "bill"}
+
+
+def name_tokens(full_name: str) -> list[str]:
+    """Individual name parts (>=4 chars, not common words) that should not appear alone either."""
+    parts = re.split(r"[^\w]+", full_name.lower())
+    return [p for p in parts if len(p) >= 4 and p not in NAME_TOKEN_STOPLIST]
+
+
 def _handle(u: str) -> str | None:
     parts = [p for p in _url_core(u).split("/") if p]
     return parts[-1] if len(parts) > 1 and len(parts[-1]) >= 5 else None
 
 
-def find_pii_leaks(payload: Any, pii: Mapping[str, Any]) -> list[str]:
+def find_pii_leaks(payload: Any, pii: Mapping[str, Any], name_parts: bool = False) -> list[str]:
     strings = list(_strings(payload))
     texts = [_text(s) for s in strings]
     digit_blobs = [_digits(s) for s in strings]
@@ -47,6 +57,9 @@ def find_pii_leaks(payload: Any, pii: Mapping[str, Any]) -> list[str]:
 
     if (name := _text(pii.get("full_name") or "")) and any(name in t for t in texts):
         leaks.add("full_name")
+    elif name_parts and pii.get("full_name"):
+        if any(re.search(rf"(?<!\w){re.escape(tok)}(?!\w)", t) for tok in name_tokens(pii["full_name"]) for t in texts):
+            leaks.add("full_name")
     if (email := _text(pii.get("email") or "")) and any(email in t for t in texts):
         leaks.add("email")
     phone = _digits(pii.get("phone") or "")
