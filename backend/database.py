@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -69,26 +69,102 @@ CREATE TABLE IF NOT EXISTS resume_profile_versions (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_one_confirmed_per_profile
     ON resume_profile_versions(profile_id) WHERE status = 'confirmed';
 
--- Many per user. Populated from Phase 3 onward; table exists now so the FK to resume_profiles is enforced.
-CREATE TABLE IF NOT EXISTS jobs (
-    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    job_hash           TEXT NOT NULL,
-    title              TEXT NOT NULL,
-    company            TEXT,
-    location           TEXT,
-    job_url            TEXT,
-    description        TEXT,
-    matched_profile_id INTEGER REFERENCES resume_profiles(id) ON DELETE SET NULL,
-    match_score        REAL,
-    tailored_json      TEXT,
-    tailored_pdf_path  TEXT,
-    status             TEXT NOT NULL DEFAULT 'discovered' CHECK (status IN
-        ('discovered','matched','tailored','pending_approval','approved','submitted','rejected','failed')),
-    created_at         TEXT NOT NULL,
-    updated_at         TEXT NOT NULL,
-    UNIQUE (user_id, job_hash)
+-- Phase 3: how a user searches (one profile per track/search), and an audit row per run (counts only, no content).
+CREATE TABLE IF NOT EXISTS search_profiles (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id             INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_tag           TEXT NOT NULL,
+    label               TEXT NOT NULL,
+    search_terms        TEXT NOT NULL,                      -- JSON list, 1-3 terms
+    job_type            TEXT NOT NULL CHECK (job_type IN ('internship','fulltime','parttime','contract')),
+    location            TEXT NOT NULL,
+    country             TEXT NOT NULL,
+    work_modes          TEXT NOT NULL,                      -- JSON subset of remote/hybrid/onsite
+    min_stipend_monthly INTEGER,
+    currency            TEXT NOT NULL DEFAULT 'INR',
+    sites               TEXT NOT NULL,                      -- JSON subset of the allowlisted site ids
+    posted_within_days  INTEGER NOT NULL DEFAULT 14 CHECK (posted_within_days BETWEEN 1 AND 30),
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_search_profiles_user_track ON search_profiles(user_id, track_tag);
+
+CREATE TABLE IF NOT EXISTS search_runs (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    search_profile_id INTEGER REFERENCES search_profiles(id) ON DELETE SET NULL,
+    track_tag         TEXT NOT NULL,
+    status            TEXT NOT NULL CHECK (status IN ('running','completed','partial','failed')),
+    params            TEXT NOT NULL,                        -- snapshot of the search parameters
+    site_results      TEXT NOT NULL DEFAULT '{}',           -- per site/term: requested, returned, error code
+    audit             TEXT NOT NULL DEFAULT '{}',           -- counts, rejection reasons, per-site check failures
+    stored_count      INTEGER NOT NULL DEFAULT 0,
+    started_at        TEXT NOT NULL,
+    finished_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_runs_user ON search_runs(user_id, started_at);
+"""
+
+
+JOBS_SCHEMA = """
+-- Every job belongs to exactly one track (the track of the search that found it). The same posting found by two
+-- different tracks is stored twice on purpose, so data of one type can never bleed into another.
+CREATE TABLE IF NOT EXISTS jobs (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id             INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_tag           TEXT NOT NULL,
+    search_profile_id   INTEGER REFERENCES search_profiles(id) ON DELETE SET NULL,
+    run_id              INTEGER REFERENCES search_runs(id) ON DELETE SET NULL,
+    site                TEXT NOT NULL,
+    job_hash            TEXT NOT NULL,
+    title               TEXT NOT NULL,
+    company             TEXT,
+    location            TEXT,
+    job_url             TEXT NOT NULL,
+    description         TEXT,
+    job_type            TEXT,
+    work_mode           TEXT NOT NULL DEFAULT 'unknown' CHECK (work_mode IN ('remote','hybrid','onsite','unknown')),
+    salary_min          REAL,
+    salary_max          REAL,
+    salary_currency     TEXT,
+    salary_interval     TEXT,
+    salary_monthly_min  REAL,
+    salary_monthly_max  REAL,
+    date_posted         TEXT,
+    listed_skills       TEXT NOT NULL DEFAULT '[]',
+    company_url         TEXT,
+    company_rating      REAL,
+    trust_score         INTEGER NOT NULL CHECK (trust_score BETWEEN 0 AND 5),
+    trust_checks        TEXT NOT NULL,
+    risk_flags          TEXT NOT NULL DEFAULT '[]',
+    matched_profile_id  INTEGER REFERENCES resume_profiles(id) ON DELETE SET NULL,
+    match_score         REAL,
+    tailored_json       TEXT,
+    tailored_pdf_path   TEXT,
+    status              TEXT NOT NULL DEFAULT 'discovered' CHECK (status IN
+        ('discovered','matched','tailored','pending_approval','approved','submitted','rejected','failed')),
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL,
+    UNIQUE (user_id, track_tag, job_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_user_track ON jobs(user_id, track_tag, status);
+CREATE INDEX IF NOT EXISTS idx_jobs_run ON jobs(run_id);
+
+-- Database-level guarantees that a job only ever links to data of its own track and owner.
+CREATE TRIGGER IF NOT EXISTS jobs_resume_track_ins BEFORE INSERT ON jobs
+WHEN NEW.matched_profile_id IS NOT NULL AND NOT EXISTS
+    (SELECT 1 FROM resume_profiles WHERE id = NEW.matched_profile_id AND track_tag = NEW.track_tag AND user_id = NEW.user_id)
+BEGIN SELECT RAISE(ABORT, 'job and resume profile must share track and owner'); END;
+
+CREATE TRIGGER IF NOT EXISTS jobs_resume_track_upd BEFORE UPDATE OF matched_profile_id, track_tag, user_id ON jobs
+WHEN NEW.matched_profile_id IS NOT NULL AND NOT EXISTS
+    (SELECT 1 FROM resume_profiles WHERE id = NEW.matched_profile_id AND track_tag = NEW.track_tag AND user_id = NEW.user_id)
+BEGIN SELECT RAISE(ABORT, 'job and resume profile must share track and owner'); END;
+
+CREATE TRIGGER IF NOT EXISTS jobs_search_track_ins BEFORE INSERT ON jobs
+WHEN NEW.search_profile_id IS NOT NULL AND NOT EXISTS
+    (SELECT 1 FROM search_profiles WHERE id = NEW.search_profile_id AND track_tag = NEW.track_tag AND user_id = NEW.user_id)
+BEGIN SELECT RAISE(ABORT, 'job and search profile must share track and owner'); END;
 """
 
 
@@ -114,6 +190,10 @@ def init_db(db_path: Path) -> None:
         conn.executescript(SCHEMA)
         if previous == "1":
             _migrate_v1_to_v2(conn)
+        if previous in ("1", "2"):
+            _migrate_v2_to_v3(conn)
+        conn.executescript(JOBS_SCHEMA)
+        conn.execute("UPDATE search_runs SET status = 'failed', finished_at = ? WHERE status = 'running'", (now_iso(),))
         conn.execute(
             "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (SCHEMA_VERSION,))
@@ -138,6 +218,17 @@ def _migrate_v1_to_v2(conn) -> None:
         conn.execute("ALTER TABLE resume_profiles DROP COLUMN anonymized_profile_json")
     if "source_pdf_path" in cols:
         conn.execute("ALTER TABLE resume_profiles DROP COLUMN source_pdf_path")
+    conn.commit()
+
+
+def _migrate_v2_to_v3(conn) -> None:
+    """The v2 jobs table had no write path (nothing ever populated it). Replace it; keep any rows in a backup table."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
+    if cols and "track_tag" not in cols:
+        if conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
+            conn.execute("ALTER TABLE jobs RENAME TO jobs_v2_backup")
+        else:
+            conn.execute("DROP TABLE jobs")
     conn.commit()
 
 
@@ -322,3 +413,144 @@ def activate_version(conn, profile_id: int, version_no: int) -> bool:
     except Exception:
         conn.rollback()
         raise
+
+
+# ---- search_profiles (scoped by user_id) -----------------------------------------------------------------------
+_SP_COLS = ("track_tag", "label", "search_terms", "job_type", "location", "country", "work_modes",
+            "min_stipend_monthly", "currency", "sites", "posted_within_days")
+
+
+def create_search_profile(conn, user_id: int, d: dict) -> int:
+    ts = now_iso()
+    cur = conn.execute(
+        f"INSERT INTO search_profiles(user_id, {', '.join(_SP_COLS)}, created_at, updated_at) "
+        f"VALUES (?, {', '.join('?' for _ in _SP_COLS)}, ?, ?)", (user_id, *[d[c] for c in _SP_COLS], ts, ts))
+    conn.commit()
+    return cur.lastrowid
+
+
+def replace_search_profile(conn, user_id: int, profile_id: int, d: dict) -> bool:
+    cur = conn.execute(
+        f"UPDATE search_profiles SET {', '.join(f'{c} = ?' for c in _SP_COLS)}, updated_at = ? "
+        f"WHERE id = ? AND user_id = ?", (*[d[c] for c in _SP_COLS], now_iso(), profile_id, user_id))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def get_search_profile(conn, user_id: int, profile_id: int):
+    return conn.execute("SELECT * FROM search_profiles WHERE id = ? AND user_id = ?", (profile_id, user_id)).fetchone()
+
+
+def list_search_profiles(conn, user_id: int, track_tag: str | None = None):
+    if track_tag:
+        return conn.execute("SELECT * FROM search_profiles WHERE user_id = ? AND track_tag = ? ORDER BY id",
+                            (user_id, track_tag)).fetchall()
+    return conn.execute("SELECT * FROM search_profiles WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
+
+
+def delete_search_profile(conn, user_id: int, profile_id: int) -> bool:
+    cur = conn.execute("DELETE FROM search_profiles WHERE id = ? AND user_id = ?", (profile_id, user_id))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+# ---- search_runs ----------------------------------------------------------------------------------------------
+def start_run(conn, user_id: int, profile_id: int, track_tag: str, params_json: str, cooldown_s: int):
+    """Atomically refuse if a run is in progress or the cooldown has not elapsed. Returns (verdict, value):
+    ('ok', run_id) | ('running', None) | ('cooldown', retry_after_seconds)."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM search_runs WHERE user_id = ? AND status = 'running'", (user_id,)).fetchone():
+            conn.rollback()
+            return "running", None
+        last = conn.execute("SELECT started_at FROM search_runs WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+                            (user_id,)).fetchone()
+        if last and cooldown_s:
+            elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(last["started_at"])).total_seconds()
+            if elapsed < cooldown_s:
+                conn.rollback()
+                return "cooldown", max(1, int(cooldown_s - elapsed))
+        cur = conn.execute(
+            "INSERT INTO search_runs(user_id, search_profile_id, track_tag, status, params, started_at) "
+            "VALUES (?, ?, ?, 'running', ?, ?)", (user_id, profile_id, track_tag, params_json, now_iso()))
+        conn.commit()
+        return "ok", cur.lastrowid
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def finish_run(conn, run_id: int, status: str, site_results_json: str, audit_json: str, stored: int) -> None:
+    conn.execute("UPDATE search_runs SET status = ?, site_results = ?, audit = ?, stored_count = ?, finished_at = ? "
+                 "WHERE id = ?", (status, site_results_json, audit_json, stored, now_iso(), run_id))
+    conn.commit()
+
+
+def get_run(conn, user_id: int, run_id: int):
+    return conn.execute("SELECT * FROM search_runs WHERE id = ? AND user_id = ?", (run_id, user_id)).fetchone()
+
+
+def list_runs(conn, user_id: int, limit: int = 20):
+    return conn.execute("SELECT * FROM search_runs WHERE user_id = ? ORDER BY id DESC LIMIT ?", (user_id, limit)).fetchall()
+
+
+# ---- jobs (every query is scoped by user_id; track filters are explicit) -----------------------------------------
+def known_job_hashes(conn, user_id: int, track_tag: str) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT job_hash FROM jobs WHERE user_id = ? AND track_tag = ?", (user_id, track_tag))}
+
+
+_JOB_COLS = ("track_tag", "search_profile_id", "run_id", "site", "job_hash", "title", "company", "location", "job_url",
+             "description", "job_type", "work_mode", "salary_min", "salary_max", "salary_currency", "salary_interval",
+             "salary_monthly_min", "salary_monthly_max", "date_posted", "listed_skills", "company_url", "company_rating",
+             "trust_score", "trust_checks", "risk_flags")
+
+
+def insert_jobs(conn, user_id: int, rows: list[dict]) -> int:
+    """Parameterized bulk insert in one transaction. Duplicates (same user/track/hash) are skipped, not errors."""
+    if not rows:
+        return 0
+    ts = now_iso()
+    before = conn.total_changes
+    conn.executemany(
+        f"INSERT INTO jobs(user_id, {', '.join(_JOB_COLS)}, created_at, updated_at) "
+        f"VALUES (?, {', '.join('?' for _ in _JOB_COLS)}, ?, ?) ON CONFLICT(user_id, track_tag, job_hash) DO NOTHING",
+        [(user_id, *[r.get(c) for c in _JOB_COLS], ts, ts) for r in rows])
+    conn.commit()
+    return conn.total_changes - before
+
+
+_JOB_ORDER = {
+    "newest": "date_posted IS NULL, date_posted DESC, id DESC",
+    "trust": "trust_score DESC, date_posted DESC, id DESC",
+    "salary": "salary_monthly_max IS NULL, salary_monthly_max DESC, id DESC",
+}
+
+
+def list_jobs(conn, user_id: int, *, track_tag=None, run_id=None, site=None, work_mode=None, min_trust=None,
+              has_salary=None, status=None, sort="newest", limit=50, offset=0):
+    where, args = ["user_id = ?"], [user_id]
+    for col, val in (("track_tag", track_tag), ("run_id", run_id), ("site", site), ("work_mode", work_mode), ("status", status)):
+        if val is not None:
+            where.append(f"{col} = ?")
+            args.append(val)
+    if min_trust is not None:
+        where.append("trust_score >= ?")
+        args.append(min_trust)
+    if has_salary is not None:
+        where.append("salary_monthly_max IS NOT NULL" if has_salary else "salary_monthly_max IS NULL")
+    clause = " AND ".join(where)
+    order = _JOB_ORDER[sort]  # whitelist lookup; the sort value never reaches SQL directly
+    total = conn.execute(f"SELECT COUNT(*) FROM jobs WHERE {clause}", args).fetchone()[0]
+    rows = conn.execute(f"SELECT * FROM jobs WHERE {clause} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
+    return total, rows
+
+
+def get_job(conn, user_id: int, job_id: int):
+    return conn.execute("SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id)).fetchone()
+
+
+def job_stats(conn, user_id: int):
+    return conn.execute(
+        "SELECT track_tag, COUNT(*) AS total, ROUND(AVG(trust_score), 2) AS avg_trust, "
+        "SUM(salary_monthly_max IS NOT NULL) AS with_salary FROM jobs WHERE user_id = ? GROUP BY track_tag ORDER BY track_tag",
+        (user_id,)).fetchall()

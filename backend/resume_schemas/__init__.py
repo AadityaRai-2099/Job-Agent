@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 
 from .ai_ml import AIMLProfile
+from .cybersecurity import CybersecurityProfile
 from .frontend_web import FrontendWebProfile
 from .full_stack import FullStackProfile
 
@@ -61,6 +62,17 @@ TRACKS: dict[str, TrackSpec] = {
                          "projects": ("projects", "full-stack projects", "applications"),
                          "skills": ("skills", "technical skills")},
         focus_keywords=("node.js", "react", "rest api", "postgresql", "docker", "aws", "typescript", "sql"),
+    ),
+    "cybersecurity": TrackSpec(
+        slug="cybersecurity", label="Cybersecurity",
+        description="Security analyst, pentesting and secure-engineering roles.",
+        schema=CybersecurityProfile,
+        section_aliases={**_COMMON_ALIASES,
+                         "projects": ("projects", "security projects", "labs"),
+                         "ctfs_and_programs": ("ctf", "ctfs", "competitions", "bug bounty"),
+                         "disclosures": ("disclosures", "cves", "bug bounty"),
+                         "skills": ("skills", "technical skills", "tools")},
+        focus_keywords=("owasp", "burp suite", "nmap", "wireshark", "metasploit", "siem", "penetration testing", "mitre att&ck"),
     ),
 }
 

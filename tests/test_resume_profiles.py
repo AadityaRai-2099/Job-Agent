@@ -34,7 +34,7 @@ def test_one_to_many_per_track(client_pii):
     ids = [make(client_pii, t).json()["id"] for t in BY_TRACK]
     make(client_pii, "ai_ml")  # a second AI/ML resume is allowed
     rows = client_pii.get("/resume-profiles").json()
-    assert len(rows) == 4 and len(set(ids)) == 3 and {r["track_tag"] for r in rows} == set(BY_TRACK)
+    assert len(rows) == 5 and len(set(ids)) == 4 and {r["track_tag"] for r in rows} == set(BY_TRACK)
     assert len(client_pii.get("/resume-profiles", params={"track_tag": "ai_ml"}).json()) == 2
 
 
@@ -114,20 +114,17 @@ def test_sql_injection_payloads_are_inert(client_pii, settings):
 
 
 def test_foreign_keys_and_cascades(client_pii, settings):
+    from jobrows import insert_job
     pid = make(client_pii, activate=True).json()["id"]
     conn = db.connect(settings.db_path)
     uid = conn.execute("select id from users").fetchone()[0]
-    ins = "insert into jobs(user_id, job_hash, title, {c}created_at, updated_at) values (?,?,?,{q}?,?)"
-    conn.execute(ins.format(c="matched_profile_id, ", q="?,"), (uid, "h1", "ML Intern", pid, db.now_iso(), db.now_iso()))
-    conn.commit()
-    for stmt, args in [
-        (ins.format(c="matched_profile_id, ", q="?,"), (uid, "h2", "x", 9999, db.now_iso(), db.now_iso())),   # dangling profile
-        (ins.format(c="", q=""), (uid, "h1", "dup", db.now_iso(), db.now_iso())),                            # duplicate job
-        ("insert into jobs(user_id, job_hash, title, status, created_at, updated_at) values (?,?,?,?,?,?)",
-         (uid, "h3", "x", "hacked", db.now_iso(), db.now_iso())),                                           # status CHECK
-    ]:
+    insert_job(conn, uid, job_hash="h1", matched_profile_id=pid)
+    for kw in ({"job_hash": "h2", "matched_profile_id": 9999},        # dangling profile
+               {"job_hash": "h1"},                                      # duplicate job for the same track
+               {"job_hash": "h3", "status": "hacked"},                  # status CHECK
+               {"job_hash": "h4", "trust_score": 9}):                   # trust range CHECK
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(stmt, args)
+            insert_job(conn, uid, **kw)
         conn.rollback()
     client_pii.delete(f"/resume-profiles/{pid}")  # job history survives, link nulled; versions cascade
     assert conn.execute("select matched_profile_id from jobs where job_hash='h1'").fetchone()[0] is None

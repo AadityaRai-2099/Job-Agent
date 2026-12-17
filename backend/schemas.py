@@ -134,3 +134,98 @@ class VersionSummary(ApiModel):
 
 class VersionOut(VersionSummary):
     parsed_json: dict[str, Any]
+
+
+# ---- Phase 3: search profiles, runs, jobs -----------------------------------------------------------------------
+from typing import Literal  # noqa: E402
+
+SITE_CATALOG = [
+    {"id": "linkedin", "label": "LinkedIn", "enabled": True},
+    {"id": "naukri", "label": "Naukri", "enabled": True},
+    {"id": "indeed", "label": "Indeed", "enabled": True},
+    {"id": "glassdoor", "label": "Glassdoor", "enabled": False},
+    {"id": "ziprecruiter", "label": "ZipRecruiter", "enabled": False},
+    {"id": "google", "label": "Google Jobs", "enabled": False},
+]
+SiteId = Literal["linkedin", "naukri", "indeed"]  # must equal the enabled catalog entries (tested)
+CountryId = Literal["india", "usa", "uk", "canada", "australia", "singapore", "germany"]
+SearchTerm = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60, pattern=r"^[\w +#./&'-]+$")]
+LocationText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=r"^[\w ,.'()/-]+$")]
+Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
+
+
+class SearchProfileIn(ApiModel):
+    """The form shown after sign-in. One search profile per track/search; jobs it finds inherit its track_tag."""
+    track_tag: TrackTag
+    label: Label
+    search_terms: Annotated[list[SearchTerm], Field(min_length=1, max_length=3)]
+    job_type: Literal["internship", "fulltime", "parttime", "contract"]
+    location: LocationText
+    country: CountryId = "india"
+    work_modes: Annotated[list[Literal["remote", "hybrid", "onsite"]], Field(min_length=1, max_length=3)] = ["remote", "hybrid", "onsite"]
+    min_stipend_monthly: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
+    currency: Currency = "INR"
+    sites: Annotated[list[SiteId], Field(min_length=1, max_length=3)]
+    posted_within_days: Annotated[int, Field(ge=1, le=30)] = 14
+
+    @field_validator("search_terms", "work_modes", "sites")
+    @classmethod
+    def _unique(cls, v: list) -> list:
+        return list(dict.fromkeys(v))
+
+
+class SearchProfileOut(SearchProfileIn):
+    id: int
+    created_at: str
+    updated_at: str
+
+
+class SearchRunOut(ApiModel):
+    id: int
+    search_profile_id: int | None
+    track_tag: str
+    status: str
+    stored_count: int
+    started_at: str
+    finished_at: str | None
+    params: dict[str, Any]
+    site_results: dict[str, Any]
+    audit: dict[str, Any]
+
+
+class JobSummary(ApiModel):
+    id: int
+    track_tag: str
+    site: str
+    title: str
+    company: str | None
+    location: str | None
+    job_type: str | None
+    work_mode: str
+    salary_min: float | None
+    salary_max: float | None
+    salary_currency: str | None
+    salary_interval: str | None
+    salary_monthly_min: float | None
+    salary_monthly_max: float | None
+    date_posted: str | None
+    job_url: str
+    trust_score: int            # 0-5: number of security checks passed (higher = safer)
+    trust_pct: int              # trust_score * 20
+    trust_checks: dict[str, bool]
+    risk_flags: list[str]
+    listed_skills: list[str]
+    company_url: str | None
+    company_rating: float | None
+    status: str
+    run_id: int | None
+    matched_profile_id: int | None
+
+
+class JobOut(JobSummary):
+    description: str | None
+
+
+class JobList(ApiModel):
+    total: int
+    items: list[JobSummary]

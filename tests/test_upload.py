@@ -172,9 +172,9 @@ def test_wrong_track_shape_is_rejected(tmp_path):
 
 
 def test_model_output_with_personal_details_is_rejected(tmp_path):
-    for i, leak in enumerate(("asha.verma@example.com", "Asha Verma", "+91 98765 43210")):
+    for index, leak in enumerate(("asha.verma@example.com", "Asha Verma", "+91 98765 43210")):
         bad = {**GOOD_AI_ML_REPLY, "summary": f"Contact {leak}"}
-        c, _ = with_replies(tmp_path / f"pii-output-{i}", [bad], gemini_max_retries=0)
+        c, _ = with_replies(tmp_path / f"leak-{index}", [bad], gemini_max_retries=0)
         r = up(c)
         assert r.status_code == 422 and r.json()["detail"]["error"] == "pii_in_output", leak
         assert leak not in r.text

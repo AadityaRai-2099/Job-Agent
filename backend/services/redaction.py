@@ -95,3 +95,9 @@ def redact(text: str, pii: Mapping[str, Any]) -> tuple[str, dict[str, int]]:
             text, n = _sub(rf"(?<!\w){re.escape(tok)}(?!\w)", text, re.I); counts["name"] += n
 
     return _cleanup(text), counts
+
+
+def strip_contacts(text: str) -> str:
+    """Remove emails and phone numbers (e.g. recruiter contacts inside job descriptions)."""
+    text = _EMAIL.sub(" ", text)
+    return _PHONE_CANDIDATE.sub(lambda m: " " if 10 <= len(re.sub(r"\D", "", m.group(0))) <= 13 else m.group(0), text)

@@ -33,11 +33,56 @@ def test_v1_database_migrates_without_losing_resume_content(tmp_path):
     assert "anonymized_profile_json" not in cols and "source_pdf_path" not in cols
     v = db.get_active_version(conn, 1, 1)
     assert v["version_no"] == 1 and v["status"] == "confirmed" and "legacy content" in v["anonymized_profile_json"]
-    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "2"
+    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "3"
     assert conn.execute("select count(*) from resume_profile_versions").fetchone()[0] == 1
+    assert "track_tag" in {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}  # chained v1 -> v2 -> v3
 
 
-def test_fresh_database_starts_at_v2(tmp_path):
+def test_fresh_database_starts_at_v3(tmp_path):
     db.init_db(tmp_path / "new.db")
     conn = db.connect(tmp_path / "new.db")
-    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "2"
+    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "3"
+
+
+V2_JOBS = """
+CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO schema_meta VALUES ('schema_version', '2');
+INSERT INTO users VALUES (1, 'asha', 'x', '2026-01-01T00:00:00+00:00');
+CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, job_hash TEXT NOT NULL, title TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'discovered', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+"""
+
+
+def test_v2_to_v3_replaces_empty_jobs_table(tmp_path):
+    path = tmp_path / "v2.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(V2_JOBS)
+    conn.commit(); conn.close()
+    db.init_db(path)
+    conn = db.connect(path)
+    assert "track_tag" in {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
+    assert not conn.execute("select 1 from sqlite_master where name='jobs_v2_backup'").fetchone()
+
+
+def test_v2_to_v3_keeps_old_rows_in_a_backup_table(tmp_path):
+    path = tmp_path / "v2b.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(V2_JOBS + "INSERT INTO jobs VALUES (1, 1, 'h', 'Old job', 'discovered', 't', 't');")
+    conn.commit(); conn.close()
+    db.init_db(path)
+    conn = db.connect(path)
+    assert conn.execute("select title from jobs_v2_backup").fetchone()[0] == "Old job"
+    assert conn.execute("select count(*) from jobs").fetchone()[0] == 0
+
+
+def test_stale_running_runs_are_failed_on_startup(tmp_path):
+    path = tmp_path / "s.db"
+    db.init_db(path)
+    conn = db.connect(path)
+    db.create_user(conn, "asha", "x")
+    conn.execute("insert into search_runs(user_id, track_tag, status, params, started_at) values (1,'ai_ml','running','{}','2026-01-01T00:00:00+00:00')")
+    conn.commit()
+    db.init_db(path)
+    assert conn.execute("select status from search_runs").fetchone()[0] == "failed"

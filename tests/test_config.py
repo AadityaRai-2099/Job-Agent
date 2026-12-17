@@ -44,3 +44,11 @@ def test_gemini_model_blank_means_none_and_limits_have_defaults():
 def test_upload_limits_validated():
     with pytest.raises(ConfigError):
         load_settings({"PII_ENCRYPTION_KEY": KEY, "MAX_PDF_PAGES": "0"})
+
+
+def test_scrape_settings_defaults_and_bounds():
+    s = load_settings({"PII_ENCRYPTION_KEY": KEY})
+    assert s.max_jobs_per_run == 50 and s.min_trust_score == 3 and s.scrape_overfetch_pct == 200 and s.scrape_max_rounds == 2
+    for bad in ({"MAX_JOBS_PER_RUN": "0"}, {"MIN_TRUST_SCORE": "6"}, {"SCRAPE_OVERFETCH_PCT": "50"}, {"SCRAPE_TIMEOUT_SECONDS": "1"}):
+        with pytest.raises(ConfigError):
+            load_settings({"PII_ENCRYPTION_KEY": KEY, **bad})

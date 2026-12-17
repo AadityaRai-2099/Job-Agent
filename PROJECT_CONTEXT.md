@@ -21,11 +21,16 @@ best-matching track's resume, renders a PDF, and queues it for **human approval*
 |---|-------|--------|
 | 1 | Backend foundation: SQLite schema, auth, PII vault, per-track schemas, resume-profile CRUD | **built, 78 tests passing** |
 | 2 | Resume parsing: upload, PyMuPDF extraction per track, redaction, Gemini structured parse, grounding, versioned drafts | **built, 143 tests passing; needs your first live Gemini run** |
-| 3 | Job discovery: JobSpy, SHA-256 dedup, storage | next |
-| 4 | Matching: route job -> best track, grounded scoring | |
+| 3 | Job discovery: search profiles per track, JobSpy (LinkedIn/Naukri/Indeed), 0-5 trust score + scam flags, <=50 cap, DataFrame -> SQLite | **built; 306 automated tests passed at hand-off; needs your first live scrape before merging into `main`** |
+| 4 | Matching: jobs already carry their track; pick the best resume within that track, grounded scoring | next |
 | 5 | Tailoring: ATS keyword scan/canonicalization, PDF render | |
 | 6 | Orchestrator + approval-gated submitter | |
 | 7 | React frontend | |
+
+## Job types never mix
+A search profile belongs to one track (ai_ml, frontend_web, full_stack, cybersecurity). Every job it finds is stored with that `track_tag`;
+the same posting found under two tracks is two rows, `UNIQUE(user, track, hash)`, and database triggers refuse any link between a job and a
+resume/search profile of a different track or owner.
 
 ## Resume versions
 Every upload/edit creates an immutable draft version. Exactly one version per profile is `confirmed` (active) and only that one is
@@ -38,5 +43,6 @@ pip install -r requirements.txt
 python scripts/gen_env.py          # creates .env with a fresh PII_ENCRYPTION_KEY (back it up!)
 # then fill GEMINI_API_KEY and GEMINI_MODEL in .env (GEMINI_MODEL is blank on purpose)
 uvicorn backend.main:create_app --factory --reload
+python scripts/try_scrape.py indeed "ml intern" Chennai   # optional live smoke test of one site
 python -m pytest
 ```

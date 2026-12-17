@@ -37,7 +37,8 @@ class FakeLLM:
 def make_settings(tmp_path, **kw):
     base = dict(pii_encryption_key=Fernet.generate_key().decode(), db_path=tmp_path / "agent.db",
                 storage_dir=tmp_path, allowed_origins=("http://localhost:5173",),
-                gemini_api_key="test-key", gemini_model="test-model", gemini_max_retries=2)
+                gemini_api_key="test-key", gemini_model="test-model", gemini_max_retries=2,
+                scrape_cooldown_seconds=0, scrape_site_delay_seconds=0)
     base.update(kw)
     return Settings(**base)
 

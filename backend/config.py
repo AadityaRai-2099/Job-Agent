@@ -34,6 +34,13 @@ class Settings:
     max_upload_bytes: int = 5 * 1024 * 1024
     max_pdf_pages: int = 5
     pdf_timeout_seconds: int = 20
+    max_jobs_per_run: int = 50          # hard cap on jobs stored per search run
+    scrape_overfetch_pct: int = 200     # candidate pool = cap * this / 100, so rejected jobs can be replaced
+    scrape_max_rounds: int = 2          # extra paging rounds if the pool is exhausted by discards
+    scrape_cooldown_seconds: int = 600  # minimum gap between a user's search runs
+    scrape_timeout_seconds: int = 240   # per site call; the worker process is killed after this
+    scrape_site_delay_seconds: int = 3  # polite pause between site calls (jittered up to 2x)
+    min_trust_score: int = 3            # jobs scoring below this (0-5) are discarded
 
 
 def _bool(env: Mapping[str, str], name: str, default: bool) -> bool:
@@ -89,4 +96,11 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         max_upload_bytes=_int(env, "MAX_UPLOAD_BYTES", 5 * 1024 * 1024, 1024, 50 * 1024 * 1024),
         max_pdf_pages=_int(env, "MAX_PDF_PAGES", 5, 1, 30),
         pdf_timeout_seconds=_int(env, "PDF_TIMEOUT_SECONDS", 20, 1, 120),
+        max_jobs_per_run=_int(env, "MAX_JOBS_PER_RUN", 50, 1, 100),
+        scrape_overfetch_pct=_int(env, "SCRAPE_OVERFETCH_PCT", 200, 100, 400),
+        scrape_max_rounds=_int(env, "SCRAPE_MAX_ROUNDS", 2, 1, 4),
+        scrape_cooldown_seconds=_int(env, "SCRAPE_COOLDOWN_SECONDS", 600, 0, 86400),
+        scrape_timeout_seconds=_int(env, "SCRAPE_TIMEOUT_SECONDS", 240, 10, 900),
+        scrape_site_delay_seconds=_int(env, "SCRAPE_SITE_DELAY_SECONDS", 3, 0, 30),
+        min_trust_score=_int(env, "MIN_TRUST_SCORE", 3, 0, 5),
     )

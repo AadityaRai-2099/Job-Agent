@@ -1,20 +1,24 @@
 """FastAPI entry point.  Run:  uvicorn backend.main:create_app --factory --reload"""
 from __future__ import annotations
 
+import time
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .config import Settings, load_settings
 from .database import init_db
-from .routers import auth, profile, resume_profiles
+from .routers import auth, jobs, profile, resume_profiles, search
 from .security import FieldCipher, LoginRateLimiter
 from .services.gemini import GeminiClient, LLMClient
+from .services.job_scraper import Scraper, make_subprocess_scraper
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
-def create_app(settings: Settings | None = None, llm: LLMClient | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, llm: LLMClient | None = None, scraper: Scraper | None = None,
+               background_runs: bool = True, sleep=None) -> FastAPI:
     settings = settings or load_settings()
     init_db(settings.db_path)
     for sub in ("uploads", "tailored_resumes"):
@@ -31,6 +35,9 @@ def create_app(settings: Settings | None = None, llm: LLMClient | None = None) -
     if llm is None and settings.gemini_api_key and settings.gemini_model:
         llm = GeminiClient(settings.gemini_api_key, settings.gemini_model)
     app.state.llm = llm  # None until GEMINI_API_KEY and GEMINI_MODEL are both set
+    app.state.scraper = scraper or make_subprocess_scraper(settings.scrape_timeout_seconds)
+    app.state.background_runs = background_runs  # tests run searches inline for determinism
+    app.state.sleep = sleep or time.sleep
     app.state.limiter = LoginRateLimiter(settings.login_max_attempts, settings.login_window_seconds)
 
     @app.middleware("http")
@@ -61,6 +68,8 @@ def create_app(settings: Settings | None = None, llm: LLMClient | None = None) -
     app.include_router(auth.router)
     app.include_router(profile.router)
     app.include_router(resume_profiles.router)
+    app.include_router(search.router)
+    app.include_router(jobs.router)
 
     @app.get("/health")
     def health():

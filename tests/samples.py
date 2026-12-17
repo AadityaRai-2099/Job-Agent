@@ -22,4 +22,12 @@ FULL_STACK = {
     "projects": [{"name": "RAG chatbot", "frontend_stack": ["Next.js"], "backend_stack": ["Node.js", "FastAPI"], "databases": ["PostgreSQL"], "deployment": ["Docker"]}],
     "skills": {"languages": ["JavaScript", "TypeScript"], "frontend": ["React"], "backend": ["Node.js"], "databases": ["SQLite"]},
 }
-BY_TRACK = {"ai_ml": AI_ML, "frontend_web": FRONTEND, "full_stack": FULL_STACK}
+CYBER = {
+    "summary": "Security-focused student with hands-on lab experience.",
+    "education": EDU, "experience": EXP,
+    "projects": [{"name": "Home SOC lab", "tools": ["Wazuh", "Splunk"], "vulnerability_classes": ["SQL injection"], "standards_referenced": ["OWASP Top 10"]}],
+    "ctfs_and_programs": [{"name": "PicoCTF", "result": "Top 5%"}],
+    "skills": {"languages": ["Python", "Bash"], "security_tools": ["Burp Suite", "Nmap"], "domains": ["web application security"], "frameworks_standards": ["MITRE ATT&CK"]},
+    "certifications": ["CompTIA Security+"],
+}
+BY_TRACK = {"ai_ml": AI_ML, "frontend_web": FRONTEND, "full_stack": FULL_STACK, "cybersecurity": CYBER}
