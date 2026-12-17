@@ -73,7 +73,7 @@ def test_requires_auth(app):
 def test_isolation_between_users(client, app, settings):
     pid = client.post("/search/profiles", json=PROFILE).json()["id"]
     conn = db.connect(settings.db_path)
-    db.create_user(conn, "mallory", hash_password("mallory-long-password"))
+    db.create_user(conn, "mallory", hash_password("mallory-long-password"), "01/01/2000")
     other = TestClient(app)
     other.post("/auth/login", json={"username": "mallory", "password": "mallory-long-password"})
     assert other.get("/search/profiles").json() == []

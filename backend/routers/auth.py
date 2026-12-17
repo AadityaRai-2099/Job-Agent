@@ -24,9 +24,12 @@ def _start_session(conn, response: Response, settings, user_id: int) -> None:
 @router.post("/register", response_model=UserOut, status_code=201)
 def register(body: RegisterRequest, request: Request, response: Response, conn=Depends(get_db)):
     settings = request.app.state.settings
+    date_of_birth = db.normalize_date_of_birth(body.date_of_birth)
+    if db.age_from_date_of_birth(date_of_birth) < 18:
+        raise HTTPException(403, "You must be at least 18 years old to register")
     uid = None
     if settings.allow_registration:
-        uid = db.create_first_user(conn, body.username, hash_password(body.password))
+        uid = db.create_first_user(conn, body.username, hash_password(body.password), body.date_of_birth)
     if uid is None:
         raise HTTPException(403, "Registration is closed")
     _start_session(conn, response, settings, uid)
@@ -47,6 +50,14 @@ def login(body: LoginRequest, request: Request, response: Response, conn=Depends
         for k in keys:
             limiter.record_failure(k)
         raise HTTPException(401, "Invalid credentials")  # same message for unknown user / wrong password
+
+    if user["date_of_birth"] is None:
+        if body.date_of_birth is None:
+            raise HTTPException(403, "Date of birth is required for age verification")
+        db.set_user_date_of_birth(conn, user["id"], body.date_of_birth)
+        user = db.get_user_by_username(conn, body.username)
+    if not db.is_adult(user["date_of_birth"]):
+        raise HTTPException(403, "You must be at least 18 years old to sign in")
 
     for k in keys:
         limiter.reset(k)

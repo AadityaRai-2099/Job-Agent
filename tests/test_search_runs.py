@@ -17,7 +17,8 @@ def build(tmp_path, scraper, background=False, **settings_kw):
     settings = make_settings(tmp_path, **settings_kw)
     app = create_app(settings, scraper=scraper, background_runs=background)
     c = TestClient(app)
-    assert c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery"}).status_code == 201
+    assert c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery",
+                                         "date_of_birth": "01/01/2000"}).status_code == 201
     return c, settings, app
 
 
@@ -276,7 +277,7 @@ def test_jobs_listing_pagination_detail_and_isolation(tmp_path):
     assert "description" not in page1["items"][0] and "description" in c.get(f"/jobs/{page1['items'][0]['id']}").json()
     assert c.get("/jobs", params={"limit": 500}).status_code == 422 and c.get("/jobs", params={"sort": "x; drop"}).status_code == 422
     conn = db.connect(settings.db_path)
-    db.create_user(conn, "mallory", hash_password("mallory-long-password"))
+    db.create_user(conn, "mallory", hash_password("mallory-long-password"), "01/01/2000")
     other = TestClient(app)
     other.post("/auth/login", json={"username": "mallory", "password": "mallory-long-password"})
     assert other.get("/jobs").json()["total"] == 0 and other.get(f"/jobs/{page1['items'][0]['id']}").status_code == 404

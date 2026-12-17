@@ -12,7 +12,7 @@ PII = {
     "linkedin_url": "https://www.linkedin.com/in/asha-verma-dev",
     "github_url": "https://github.com/ashaverma42",
 }
-CREDS = {"username": "asha", "password": "correct-horse-battery"}
+CREDS = {"username": "asha", "password": "correct-horse-battery", "date_of_birth": "01/01/2000"}
 
 
 class FakeLLM:

@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,19 @@ def test_happy_path_creates_draft_with_metadata(client_pii, llm):
     prof = client_pii.get(f"/resume-profiles/{body['profile_id']}").json()
     assert prof["label"] == "AI/ML base" and prof["target_roles"] == ["ML Intern", "Data Intern"]
     assert prof["active_version_no"] is None  # draft until the user confirms
+
+
+def test_underage_user_cannot_upload_with_existing_session(client_pii, settings, llm):
+    conn = db.connect(settings.db_path)
+    conn.execute("update users set date_of_birth = ? where username = 'asha'",
+                 (f"{date.today().year - 1}-01-01",))
+    conn.commit()
+    conn.close()
+
+    response = up(client_pii)
+    assert response.status_code == 403
+    assert response.json()["detail"] == "You must be at least 18 years old to use this service"
+    assert llm.calls == []
 
 
 def test_nothing_sent_to_gemini_contains_personal_details(client_pii, llm):
@@ -94,7 +108,8 @@ def test_requires_vault_and_llm_config(client, tmp_path):
     assert up(client).status_code == 409  # no vault yet
     app = create_app(make_settings(tmp_path / "b", gemini_model=None), llm=None)
     c = TestClient(app)
-    c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery"})
+    c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery",
+                                   "date_of_birth": "01/01/2000"})
     c.put("/profile/pii", json=PII)
     r = up(c)
     assert r.status_code == 503 and r.json()["detail"]["error"] == "llm_not_configured"
@@ -115,7 +130,8 @@ def test_bad_uploads_rejected_without_calling_gemini(client_pii, llm, pdf, statu
 def test_oversize_upload_rejected(tmp_path):
     app = create_app(make_settings(tmp_path, max_upload_bytes=2000), llm=FakeLLM())
     c = TestClient(app)
-    c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery"})
+    c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery",
+                                   "date_of_birth": "01/01/2000"})
     c.put("/profile/pii", json=PII)
     assert up(c).status_code == 413
 
@@ -133,7 +149,7 @@ def test_track_must_match_existing_profile_and_be_known(client_pii):
 def test_cannot_add_version_to_someone_elses_profile(client_pii, app, settings):
     pid = up(client_pii).json()["profile_id"]
     conn = db.connect(settings.db_path)
-    db.create_user(conn, "mallory", hash_password("mallory-long-password"))
+    db.create_user(conn, "mallory", hash_password("mallory-long-password"), "01/01/2000")
     other = TestClient(app)
     other.post("/auth/login", json={"username": "mallory", "password": "mallory-long-password"})
     other.put("/profile/pii", json={**PII, "full_name": "Mal Lory", "email": "m@example.org", "phone": "+1 415 555 0100",
@@ -147,7 +163,8 @@ def test_cannot_add_version_to_someone_elses_profile(client_pii, app, settings):
 def with_replies(tmp_path, replies, **kw):
     llm = FakeLLM(replies)
     c = TestClient(create_app(make_settings(tmp_path, **kw), llm=llm))
-    c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery"})
+    c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery",
+                                   "date_of_birth": "01/01/2000"})
     c.put("/profile/pii", json=PII)
     return c, llm
 

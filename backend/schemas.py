@@ -6,6 +6,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, StringConstraints, field_validator
 
+from .database import normalize_date_of_birth
+
 MIN_PASSWORD_LENGTH = 12
 
 
@@ -16,11 +18,26 @@ class ApiModel(BaseModel):
 class RegisterRequest(ApiModel):
     username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")]
     password: Annotated[str, StringConstraints(min_length=MIN_PASSWORD_LENGTH, max_length=128)]
+    date_of_birth: str
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _date_of_birth(cls, value: str) -> str:
+        normalize_date_of_birth(value)
+        return value
 
 
 class LoginRequest(ApiModel):
     username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
     password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    date_of_birth: str | None = None
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _date_of_birth(cls, value: str | None) -> str | None:
+        if value is not None:
+            normalize_date_of_birth(value)
+        return value
 
 
 class UserOut(ApiModel):

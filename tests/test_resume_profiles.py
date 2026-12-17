@@ -90,7 +90,7 @@ def test_tracks_endpoint_exposes_schemas(client_pii):
 def test_user_isolation(client_pii, app, settings):
     pid = make(client_pii, activate=True).json()["id"]
     conn = db.connect(settings.db_path)
-    db.create_user(conn, "mallory", hash_password("mallory-long-password"))
+    db.create_user(conn, "mallory", hash_password("mallory-long-password"), "01/01/2000")
     other = TestClient(app)
     assert other.post("/auth/login", json={"username": "mallory", "password": "mallory-long-password"}).status_code == 200
     assert other.get("/resume-profiles").json() == []

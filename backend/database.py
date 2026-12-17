@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
+    date_of_birth TEXT,
     created_at    TEXT NOT NULL
 );
 
@@ -192,6 +193,7 @@ def init_db(db_path: Path) -> None:
             _migrate_v1_to_v2(conn)
         if previous in ("1", "2"):
             _migrate_v2_to_v3(conn)
+        _migrate_v3_to_v4(conn)
         conn.executescript(JOBS_SCHEMA)
         conn.execute("UPDATE search_runs SET status = 'failed', finished_at = ? WHERE status = 'running'", (now_iso(),))
         conn.execute(
@@ -232,25 +234,67 @@ def _migrate_v2_to_v3(conn) -> None:
     conn.commit()
 
 
+def _migrate_v3_to_v4(conn) -> None:
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+    if "date_of_birth" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN date_of_birth TEXT")
+    conn.commit()
+
+
 # ---- users / sessions -------------------------------------------------------
-def create_first_user(conn, username: str, password_hash: str) -> int | None:
+def normalize_date_of_birth(value: str) -> str:
+    """Validate a DOB entered as DD/MM/YYYY and return it in ISO format for storage."""
+    try:
+        dob = datetime.strptime(value, "%d/%m/%Y").date()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Date of birth must be a valid date in DD/MM/YYYY format") from exc
+    if dob.strftime("%d/%m/%Y") != value:
+        raise ValueError("Date of birth must be a valid date in DD/MM/YYYY format")
+    if dob > datetime.now(timezone.utc).date():
+        raise ValueError("Date of birth cannot be in the future")
+    return dob.isoformat()
+
+
+def age_from_date_of_birth(date_of_birth: str, today: date | None = None) -> int:
+    dob = date.fromisoformat(date_of_birth)
+    today = today or datetime.now(timezone.utc).date()
+    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+
+
+def is_adult(date_of_birth: str | None) -> bool:
+    return date_of_birth is not None and age_from_date_of_birth(date_of_birth) >= 18
+
+
+def create_first_user(conn, username: str, password_hash: str, date_of_birth: str) -> int | None:
     """Atomic: inserts only if the users table is empty (single-user registration)."""
+    stored_dob = normalize_date_of_birth(date_of_birth)
     cur = conn.execute(
-        "INSERT INTO users(username, password_hash, created_at) "
-        "SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
-        (username, password_hash, now_iso()),
+        "INSERT INTO users(username, password_hash, date_of_birth, created_at) "
+        "SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
+        (username, password_hash, stored_dob, now_iso()),
     )
     conn.commit()
     return cur.lastrowid if cur.rowcount else None
 
 
-def create_user(conn, username: str, password_hash: str) -> int:
+def create_user(conn, username: str, password_hash: str, date_of_birth: str | None = None) -> int:
+    stored_dob = normalize_date_of_birth(date_of_birth) if date_of_birth is not None else None
     cur = conn.execute(
-        "INSERT INTO users(username, password_hash, created_at) VALUES (?, ?, ?)",
-        (username, password_hash, now_iso()),
+        "INSERT INTO users(username, password_hash, date_of_birth, created_at) VALUES (?, ?, ?, ?)",
+        (username, password_hash, stored_dob, now_iso()),
     )
     conn.commit()
     return cur.lastrowid
+
+
+def set_user_date_of_birth(conn, user_id: int, date_of_birth: str) -> bool:
+    stored_dob = normalize_date_of_birth(date_of_birth)
+    cur = conn.execute(
+        "UPDATE users SET date_of_birth = ? WHERE id = ? AND date_of_birth IS NULL",
+        (stored_dob, user_id),
+    )
+    conn.commit()
+    return cur.rowcount > 0
 
 
 def get_user_by_username(conn, username: str):
@@ -267,7 +311,7 @@ def create_session(conn, token_hash: str, user_id: int, expires_at: str) -> None
 
 def get_valid_session(conn, token_hash: str):
     return conn.execute(
-        "SELECT s.user_id, u.username FROM sessions s JOIN users u ON u.id = s.user_id "
+        "SELECT s.user_id, u.username, u.date_of_birth FROM sessions s JOIN users u ON u.id = s.user_id "
         "WHERE s.token_hash = ? AND s.expires_at > ?",
         (token_hash, now_iso()),
     ).fetchone()
