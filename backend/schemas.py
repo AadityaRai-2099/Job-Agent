@@ -210,6 +210,15 @@ class SearchRunOut(ApiModel):
     audit: dict[str, Any]
 
 
+class MatchBatchOut(ApiModel):
+    search_run_id: int
+    attempted: int
+    matched: int
+    failed: int
+    remaining: int
+    awaiting_confirmation: bool
+
+
 class JobSummary(ApiModel):
     id: int
     track_tag: str
@@ -237,10 +246,14 @@ class JobSummary(ApiModel):
     status: str
     run_id: int | None
     matched_profile_id: int | None
+    match_score: int | None
+    match_status: Literal["pending", "matched", "failed"]
+    match_error: str | None
 
 
 class JobOut(JobSummary):
     description: str | None
+    match_evidence: dict[str, Any] | None
 
 
 class JobList(ApiModel):

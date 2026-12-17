@@ -13,9 +13,9 @@ from jobrows import FakeScraper, good_row, insert_job, scam_row
 from test_search_api import PROFILE
 
 
-def build(tmp_path, scraper, background=False, **settings_kw):
+def build(tmp_path, scraper, background=False, llm=None, **settings_kw):
     settings = make_settings(tmp_path, **settings_kw)
-    app = create_app(settings, scraper=scraper, background_runs=background)
+    app = create_app(settings, llm=llm, scraper=scraper, background_runs=background)
     c = TestClient(app)
     assert c.post("/auth/register", json={"username": "asha", "password": "correct-horse-battery",
                                          "date_of_birth": "01/01/2000"}).status_code == 201
@@ -255,6 +255,60 @@ def test_database_refuses_cross_track_links(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):                       # a job can't claim a search profile of another track
         insert_job(conn, 1, track_tag="frontend_web", job_hash="zz", search_profile_id=ai_search)
     conn.rollback()
+
+
+def test_search_matches_only_initial_eight_then_waits_for_confirmation(tmp_path):
+    class MatcherLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def generate_json(self, system, user):
+            self.calls += 1
+            payload = json.loads(user.split("Input JSON data:\n", 1)[1])
+            source = next(s for s in payload["resumes"] if not s["is_primary_track"])
+            fact = next(f for f in source["facts"] if f["text"] == "PyTorch")
+            return json.dumps({"fit_score": 88, "evidence": [
+                {"fact_id": fact["fact_id"], "job_requirement": "pytorch", "match_type": "direct"}
+            ]})
+
+    llm = MatcherLLM()
+    c, _, _ = build(tmp_path, FakeScraper(available=10), llm=llm)
+    assert c.put("/profile/pii", json=PII).status_code == 200
+
+    def add_resume(track, label, parsed_json):
+        created = c.post("/resume-profiles", json={"track_tag": track, "label": label, "parsed_json": parsed_json})
+        assert created.status_code == 201, created.text
+        profile_id = created.json()["id"]
+        activated = c.post(f"/resume-profiles/{profile_id}/versions/1/activate")
+        assert activated.status_code == 200, activated.text
+        return profile_id
+
+    primary_id = add_resume("ai_ml", "AI/ML", {"skills": {"languages": ["Python"]}})
+    other_id = add_resume("cybersecurity", "Security", {"skills": {"security_tools": ["PyTorch"]}})
+    run_out = run(c, new_profile(c, search_terms=["ml intern"], sites=["indeed"]))
+
+    assert llm.calls == 8
+    assert run_out["audit"]["matching"] == {
+        "attempted": 8, "matched": 8, "failed": 0, "remaining": 2, "batch_size": 8,
+        "awaiting_confirmation": True,
+    }
+    jobs = all_jobs(c, run_id=run_out["id"])["items"]
+    matched = [j for j in jobs if j["match_status"] == "matched"]
+    pending = [j for j in jobs if j["match_status"] == "pending"]
+    assert len(matched) == 8 and len(pending) == 2
+    assert all(j["matched_profile_id"] == primary_id for j in matched)
+    detail = c.get(f"/jobs/{matched[0]['id']}").json()
+    assert detail["match_evidence"]["evidence"][0]["source_profile_id"] == other_id
+    assert detail["match_evidence"]["evidence"][0]["source_track_tag"] == "cybersecurity"
+
+    next_batch = c.post(f"/search/runs/{run_out['id']}/match-next")
+    assert next_batch.status_code == 200, next_batch.text
+    assert next_batch.json() == {
+        "search_run_id": run_out["id"], "attempted": 2, "matched": 2, "failed": 0,
+        "remaining": 0, "awaiting_confirmation": False,
+    }
+    assert llm.calls == 10
+    assert c.post(f"/search/runs/{run_out['id']}/match-next").status_code == 409
 
 
 def test_deleting_a_search_profile_keeps_its_jobs_and_tracks(tmp_path):

@@ -23,14 +23,15 @@ def _fields(row) -> dict:
         trust_score=row["trust_score"], trust_pct=row["trust_score"] * 20, trust_checks=json.loads(row["trust_checks"]),
         risk_flags=json.loads(row["risk_flags"]), listed_skills=json.loads(row["listed_skills"]),
         company_url=row["company_url"], company_rating=row["company_rating"], status=row["status"],
-        run_id=row["run_id"], matched_profile_id=row["matched_profile_id"])
+        run_id=row["run_id"], matched_profile_id=row["matched_profile_id"], match_score=row["match_score"],
+        match_status=row["match_status"], match_error=row["match_error"])
 
 
 @router.get("", response_model=JobList)
 def list_jobs(track_tag: str | None = None, run_id: int | None = None, site: str | None = None,
               work_mode: Literal["remote", "hybrid", "onsite", "unknown"] | None = None,
               min_trust: int | None = Query(None, ge=0, le=5), has_salary: bool | None = None,
-              status: str | None = None, sort: Literal["newest", "trust", "salary"] = "newest",
+              status: str | None = None, sort: Literal["newest", "trust", "salary", "match"] = "newest",
               limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
               user=Depends(get_current_user), conn=Depends(get_db)):
     total, rows = db.list_jobs(conn, user["id"], track_tag=track_tag, run_id=run_id, site=site, work_mode=work_mode,
@@ -48,4 +49,5 @@ def read_job(job_id: int, user=Depends(get_current_user), conn=Depends(get_db)):
     row = db.get_job(conn, user["id"], job_id)
     if not row:
         raise HTTPException(404, "Not found")
-    return JobOut(**_fields(row), description=row["description"])
+    evidence = json.loads(row["match_evidence_json"]) if row["match_evidence_json"] else None
+    return JobOut(**_fields(row), description=row["description"], match_evidence=evidence)

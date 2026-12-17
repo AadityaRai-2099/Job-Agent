@@ -66,7 +66,8 @@ def test_track_cannot_be_changed_after_creation(client):
 def test_requires_auth(app):
     c = TestClient(app)
     for method, path in [("get", "/search/sites"), ("post", "/search/profiles"), ("get", "/search/profiles"), ("get", "/search/runs"),
-                         ("post", "/search/profiles/1/runs"), ("get", "/jobs"), ("get", "/jobs/1"), ("get", "/jobs/stats")]:
+                         ("post", "/search/profiles/1/runs"), ("post", "/search/runs/1/match-next"),
+                         ("get", "/jobs"), ("get", "/jobs/1"), ("get", "/jobs/stats")]:
         assert getattr(c, method)(path).status_code == 401, path
 
 

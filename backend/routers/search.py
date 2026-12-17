@@ -9,8 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from .. import database as db
 from ..deps import get_current_user, get_db
 from ..resume_schemas import TRACKS
-from ..schemas import SITE_CATALOG, SearchProfileIn, SearchProfileOut, SearchRunOut
-from ..services.search_runner import decode_search_profile, run_search
+from ..schemas import MatchBatchOut, SITE_CATALOG, SearchProfileIn, SearchProfileOut, SearchRunOut
+from ..services.job_matcher import MATCH_BATCH_SIZE
+from ..services.search_runner import decode_search_profile, match_pending_batch, run_search
 
 router = APIRouter(prefix="/search", tags=["search"])
 
@@ -92,12 +93,41 @@ def start_run(profile_id: int, request: Request, user=Depends(get_current_user),
         raise HTTPException(409, "A search run is already in progress")
     if verdict == "cooldown":
         raise HTTPException(429, "Please wait before starting another search", headers={"Retry-After": str(value)})
-    args = (settings.db_path, settings, value, user["id"], profile, state.scraper, state.sleep)
+    args = (settings.db_path, settings, value, user["id"], profile, state.scraper, state.sleep, state.llm)
     if state.background_runs:
         threading.Thread(target=run_search, args=args, daemon=True).start()
     else:
         run_search(*args)
     return _run_out(db.get_run(conn, user["id"], value))
+
+
+@router.post("/runs/{run_id}/match-next", response_model=MatchBatchOut)
+def confirm_next_match_batch(run_id: int, request: Request, user=Depends(get_current_user),
+                             conn=Depends(get_db)):
+    """Explicitly confirm matching the next bounded batch from a completed search run."""
+    run = db.get_run(conn, user["id"], run_id)
+    if not run:
+        raise HTTPException(404, "Not found")
+    if run["status"] not in ("completed", "partial"):
+        raise HTTPException(409, "Wait for the search run to finish before matching more jobs")
+    if request.app.state.llm is None:
+        raise HTTPException(503, "Resume matching is unavailable because the language model is not configured")
+    pending = db.list_pending_match_jobs(conn, user["id"], run_id)
+    if not pending:
+        raise HTTPException(409, "There are no pending jobs in this search run")
+    if not db.list_latest_active_resume_versions(conn, user["id"]):
+        raise HTTPException(409, "Activate at least one confirmed resume before matching jobs")
+
+    batch = match_pending_batch(conn, user["id"], run_id, request.app.state.llm)
+    remaining = len(db.list_pending_match_jobs(conn, user["id"], run_id))
+    audit = json.loads(run["audit"])
+    matching = audit.setdefault("matching", {"attempted": 0, "matched": 0, "failed": 0})
+    for key in ("attempted", "matched", "failed"):
+        matching[key] = int(matching.get(key, 0)) + batch[key]
+    matching.update(batch_size=MATCH_BATCH_SIZE, remaining=remaining, awaiting_confirmation=remaining > 0)
+    db.update_run_audit(conn, user["id"], run_id, json.dumps(audit))
+    return MatchBatchOut(search_run_id=run_id, attempted=batch["attempted"], matched=batch["matched"],
+                         failed=batch["failed"], remaining=remaining, awaiting_confirmation=remaining > 0)
 
 
 @router.get("/runs", response_model=list[SearchRunOut])

@@ -5,7 +5,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -140,6 +140,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     risk_flags          TEXT NOT NULL DEFAULT '[]',
     matched_profile_id  INTEGER REFERENCES resume_profiles(id) ON DELETE SET NULL,
     match_score         REAL,
+    match_status        TEXT NOT NULL DEFAULT 'pending' CHECK (match_status IN ('pending','matched','failed')),
+    match_error         TEXT,
+    match_evidence_json TEXT,
     tailored_json       TEXT,
     tailored_pdf_path   TEXT,
     status              TEXT NOT NULL DEFAULT 'discovered' CHECK (status IN
@@ -195,6 +198,7 @@ def init_db(db_path: Path) -> None:
             _migrate_v2_to_v3(conn)
         _migrate_v3_to_v4(conn)
         conn.executescript(JOBS_SCHEMA)
+        _migrate_v4_to_v5(conn)
         conn.execute("UPDATE search_runs SET status = 'failed', finished_at = ? WHERE status = 'running'", (now_iso(),))
         conn.execute(
             "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?) "
@@ -238,6 +242,21 @@ def _migrate_v3_to_v4(conn) -> None:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
     if "date_of_birth" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN date_of_birth TEXT")
+    conn.commit()
+
+
+def _migrate_v4_to_v5(conn) -> None:
+    """Add bounded, resumable job-match state and source-attributed evidence."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
+    if "match_status" not in cols:
+        conn.execute(
+            "ALTER TABLE jobs ADD COLUMN match_status TEXT NOT NULL DEFAULT 'pending' "
+            "CHECK (match_status IN ('pending','matched','failed'))")
+    if "match_error" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN match_error TEXT")
+    if "match_evidence_json" not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN match_evidence_json TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_match_batch ON jobs(user_id, run_id, match_status)")
     conn.commit()
 
 
@@ -440,6 +459,20 @@ def get_active_version(conn, user_id: int, profile_id: int):
         "WHERE v.profile_id = ? AND p.user_id = ? AND v.status = 'confirmed'", (profile_id, user_id)).fetchone()
 
 
+def list_latest_active_resume_versions(conn, user_id: int):
+    """Return one confirmed version per active track, newest confirmed profile first within each track."""
+    rows = conn.execute(
+        "SELECT p.id AS profile_id, p.track_tag, v.version_no, v.anonymized_profile_json "
+        "FROM resume_profiles p JOIN resume_profile_versions v ON v.profile_id = p.id "
+        "WHERE p.user_id = ? AND p.is_active = 1 AND v.status = 'confirmed' "
+        "ORDER BY p.track_tag, COALESCE(v.confirmed_at, v.created_at) DESC, p.id DESC",
+        (user_id,)).fetchall()
+    latest_by_track = {}
+    for row in rows:
+        latest_by_track.setdefault(row["track_tag"], row)
+    return list(latest_by_track.values())
+
+
 def activate_version(conn, profile_id: int, version_no: int) -> bool:
     """Confirm a draft, or explicitly restore an older version. The previously confirmed one becomes superseded."""
     conn.execute("BEGIN IMMEDIATE")
@@ -546,7 +579,8 @@ def known_job_hashes(conn, user_id: int, track_tag: str) -> set[str]:
 _JOB_COLS = ("track_tag", "search_profile_id", "run_id", "site", "job_hash", "title", "company", "location", "job_url",
              "description", "job_type", "work_mode", "salary_min", "salary_max", "salary_currency", "salary_interval",
              "salary_monthly_min", "salary_monthly_max", "date_posted", "listed_skills", "company_url", "company_rating",
-             "trust_score", "trust_checks", "risk_flags")
+             "trust_score", "trust_checks", "risk_flags", "matched_profile_id", "match_score", "match_status",
+             "match_error", "match_evidence_json")
 
 
 def insert_jobs(conn, user_id: int, rows: list[dict]) -> int:
@@ -567,6 +601,7 @@ _JOB_ORDER = {
     "newest": "date_posted IS NULL, date_posted DESC, id DESC",
     "trust": "trust_score DESC, date_posted DESC, id DESC",
     "salary": "salary_monthly_max IS NULL, salary_monthly_max DESC, id DESC",
+    "match": "match_score IS NULL, match_score DESC, trust_score DESC, date_posted DESC, id DESC",
 }
 
 
@@ -591,6 +626,29 @@ def list_jobs(conn, user_id: int, *, track_tag=None, run_id=None, site=None, wor
 
 def get_job(conn, user_id: int, job_id: int):
     return conn.execute("SELECT * FROM jobs WHERE id = ? AND user_id = ?", (job_id, user_id)).fetchone()
+
+
+def list_pending_match_jobs(conn, user_id: int, run_id: int):
+    return conn.execute(
+        "SELECT * FROM jobs WHERE user_id = ? AND run_id = ? AND match_status = 'pending'",
+        (user_id, run_id)).fetchall()
+
+
+def update_job_match(conn, user_id: int, job_id: int, *, profile_id: int | None, score: int | None,
+                     status: str, error: str | None, evidence_json: str | None) -> bool:
+    cur = conn.execute(
+        "UPDATE jobs SET matched_profile_id = ?, match_score = ?, match_status = ?, match_error = ?, "
+        "match_evidence_json = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        (profile_id, score, status, error, evidence_json, now_iso(), job_id, user_id))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def update_run_audit(conn, user_id: int, run_id: int, audit_json: str) -> bool:
+    cur = conn.execute("UPDATE search_runs SET audit = ? WHERE id = ? AND user_id = ?",
+                       (audit_json, run_id, user_id))
+    conn.commit()
+    return cur.rowcount > 0
 
 
 def job_stats(conn, user_id: int):
