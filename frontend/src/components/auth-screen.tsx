@@ -16,11 +16,17 @@ export function AuthScreen({ onAuthenticated }: Props) {
   const auth = useMutation({
     mutationFn: () =>
       registering
-        ? api.register({ username, password, date_of_birth: dateOfBirth })
+        ? api.register({
+            username,
+            password,
+            date_of_birth: formatDateOfBirth(dateOfBirth),
+          })
         : api.login({
             username,
             password,
-            ...(dateOfBirth ? { date_of_birth: dateOfBirth } : {}),
+            ...(dateOfBirth
+              ? { date_of_birth: formatDateOfBirth(dateOfBirth) }
+              : {}),
           }),
     onSuccess: onAuthenticated,
   });
@@ -172,6 +178,11 @@ export function AuthScreen({ onAuthenticated }: Props) {
       </section>
     </main>
   );
+}
+
+function formatDateOfBirth(value: string) {
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
 }
 
 function Brand({ light = false }: { light?: boolean }) {
