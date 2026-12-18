@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from .. import database as db
 from ..deps import get_current_user, get_db
 from ..resume_schemas import TRACKS
-from ..schemas import MatchBatchOut, SITE_CATALOG, SearchProfileIn, SearchProfileOut, SearchRunOut
+from ..schemas import MatchBatchOut, SITE_CATALOG, SearchProfileIn, SearchProfileOut, SearchRunOut, SiteOut
 from ..services.job_matcher import MATCH_BATCH_SIZE
 from ..services.search_runner import decode_search_profile, match_pending_batch, run_search
 
@@ -44,7 +44,7 @@ def _run_out(row) -> SearchRunOut:
                         site_results=json.loads(row["site_results"]), audit=json.loads(row["audit"]))
 
 
-@router.get("/sites")
+@router.get("/sites", response_model=list[SiteOut])
 def sites(_user=Depends(get_current_user)):
     return SITE_CATALOG
 

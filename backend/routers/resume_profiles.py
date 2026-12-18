@@ -15,7 +15,7 @@ from ..deps import get_current_user, get_db
 from ..pii_guard import find_pii_leaks
 from ..resume_schemas import TRACKS, get_track
 from ..schemas import (ResumeProfileCreate, ResumeProfileMetaUpdate, ResumeProfileOut, UploadMeta,
-                       VersionCreate, VersionOut, VersionSummary)
+                       TrackOut, VersionCreate, VersionOut, VersionSummary)
 from ..services.resume_parser import ParseError, parse_resume, sha256_hex, validate_pdf_bytes
 from .profile import load_pii
 
@@ -75,7 +75,7 @@ def _version_out(row, **extra) -> VersionOut:
     return VersionOut(**_summary(row, **extra), parsed_json=json.loads(row["anonymized_profile_json"]))
 
 
-@router.get("/tracks")
+@router.get("/tracks", response_model=list[TrackOut])
 def list_tracks(_user=Depends(get_current_user)):
     return [{"slug": t.slug, "label": t.label, "description": t.description, "schema_version": t.schema_version,
              "json_schema": t.schema.model_json_schema()} for t in TRACKS.values()]

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .. import database as db
 from ..deps import get_current_user, get_db
-from ..schemas import JobList, JobOut, JobSummary
+from ..schemas import JobList, JobOut, JobStatsOut, JobSummary
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -39,7 +39,7 @@ def list_jobs(track_tag: str | None = None, run_id: int | None = None, site: str
     return JobList(total=total, items=[JobSummary(**_fields(r)) for r in rows])
 
 
-@router.get("/stats")
+@router.get("/stats", response_model=list[JobStatsOut])
 def stats(user=Depends(get_current_user), conn=Depends(get_db)):
     return [dict(r) for r in db.job_stats(conn, user["id"])]
 

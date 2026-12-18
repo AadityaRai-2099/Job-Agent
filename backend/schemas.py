@@ -165,6 +165,7 @@ SITE_CATALOG = [
     {"id": "google", "label": "Google Jobs", "enabled": False},
 ]
 SiteId = Literal["linkedin", "naukri", "indeed"]  # must equal the enabled catalog entries (tested)
+SiteCatalogId = Literal["linkedin", "naukri", "indeed", "glassdoor", "ziprecruiter", "google"]
 CountryId = Literal["india", "usa", "uk", "canada", "australia", "singapore", "germany"]
 SearchTerm = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=60, pattern=r"^[\w +#./&'-]+$")]
 LocationText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=r"^[\w ,.'()/-]+$")]
@@ -217,6 +218,27 @@ class MatchBatchOut(ApiModel):
     failed: int
     remaining: int
     awaiting_confirmation: bool
+
+
+class TrackOut(ApiModel):
+    slug: str
+    label: str
+    description: str
+    schema_version: str
+    json_schema: dict[str, Any]
+
+
+class SiteOut(ApiModel):
+    id: SiteCatalogId
+    label: str
+    enabled: bool
+
+
+class JobStatsOut(ApiModel):
+    track_tag: str
+    total: int
+    avg_trust: float
+    with_salary: int
 
 
 class JobSummary(ApiModel):
