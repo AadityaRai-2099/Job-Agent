@@ -257,8 +257,10 @@ def test_database_refuses_cross_track_links(tmp_path):
     conn.rollback()
 
 
-def test_search_matches_only_initial_eight_then_waits_for_confirmation(tmp_path):
+def test_search_matches_only_initial_twenty_then_waits_for_confirmation(tmp_path):
     class MatcherLLM:
+        """Odd-numbered calls score 88 (clears the 75 threshold); even-numbered calls score 60 (does not)."""
+
         def __init__(self):
             self.calls = 0
 
@@ -267,12 +269,12 @@ def test_search_matches_only_initial_eight_then_waits_for_confirmation(tmp_path)
             payload = json.loads(user.split("Input JSON data:\n", 1)[1])
             source = next(s for s in payload["resumes"] if not s["is_primary_track"])
             fact = next(f for f in source["facts"] if f["text"] == "PyTorch")
-            return json.dumps({"fit_score": 88, "evidence": [
+            return json.dumps({"fit_score": 88 if self.calls % 2 else 60, "evidence": [
                 {"fact_id": fact["fact_id"], "job_requirement": "pytorch", "match_type": "direct"}
             ]})
 
     llm = MatcherLLM()
-    c, _, _ = build(tmp_path, FakeScraper(available=10), llm=llm)
+    c, _, _ = build(tmp_path, FakeScraper(available=25), llm=llm)
     assert c.put("/profile/pii", json=PII).status_code == 200
 
     def add_resume(track, label, parsed_json):
@@ -287,28 +289,33 @@ def test_search_matches_only_initial_eight_then_waits_for_confirmation(tmp_path)
     other_id = add_resume("cybersecurity", "Security", {"skills": {"security_tools": ["PyTorch"]}})
     run_out = run(c, new_profile(c, search_terms=["ml intern"], sites=["indeed"]))
 
-    assert llm.calls == 8
+    assert llm.calls == 20
     assert run_out["audit"]["matching"] == {
-        "attempted": 8, "matched": 8, "failed": 0, "remaining": 2, "batch_size": 8,
-        "awaiting_confirmation": True,
+        "attempted": 20, "matched": 10, "below_threshold": 10, "failed": 0, "remaining": 5, "batch_size": 20,
+        "threshold": 75, "awaiting_confirmation": True,
     }
     jobs = all_jobs(c, run_id=run_out["id"])["items"]
-    matched = [j for j in jobs if j["match_status"] == "matched"]
+    scored = [j for j in jobs if j["match_status"] == "matched"]          # match_status 'matched' = scoring done
     pending = [j for j in jobs if j["match_status"] == "pending"]
-    assert len(matched) == 8 and len(pending) == 2
-    assert all(j["matched_profile_id"] == primary_id for j in matched)
-    detail = c.get(f"/jobs/{matched[0]['id']}").json()
+    assert len(scored) == 20 and len(pending) == 5
+    assert all(j["matched_profile_id"] == primary_id for j in scored)
+    qualified = [j for j in scored if j["status"] == "matched"]           # lifecycle 'matched' = score >= threshold
+    assert len(qualified) == 10 and all(j["match_score"] >= 75 for j in qualified)
+    assert all(j["status"] == "discovered" and j["match_score"] < 75 for j in scored if j not in qualified)
+    assert all(j["status"] == "discovered" for j in pending)
+    detail = c.get(f"/jobs/{scored[0]['id']}").json()
     assert detail["match_evidence"]["evidence"][0]["source_profile_id"] == other_id
     assert detail["match_evidence"]["evidence"][0]["source_track_tag"] == "cybersecurity"
 
     next_batch = c.post(f"/search/runs/{run_out['id']}/match-next")
     assert next_batch.status_code == 200, next_batch.text
     assert next_batch.json() == {
-        "search_run_id": run_out["id"], "attempted": 2, "matched": 2, "failed": 0,
+        "search_run_id": run_out["id"], "attempted": 5, "matched": 3, "below_threshold": 2, "failed": 0,
         "remaining": 0, "awaiting_confirmation": False,
     }
-    assert llm.calls == 10
+    assert llm.calls == 25
     assert c.post(f"/search/runs/{run_out['id']}/match-next").status_code == 409
+    assert len(all_jobs(c, run_id=run_out["id"], status="matched")["items"]) == 13
 
 
 def test_deleting_a_search_profile_keeps_its_jobs_and_tracks(tmp_path):

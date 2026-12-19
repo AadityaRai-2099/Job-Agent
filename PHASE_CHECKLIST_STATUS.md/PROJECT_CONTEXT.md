@@ -22,10 +22,14 @@ best-matching track's resume, renders a PDF, and queues it for **human approval*
 | 1 | Backend foundation: SQLite schema, auth, PII vault, per-track schemas, resume-profile CRUD | **built, 78 tests passing** |
 | 2 | Resume parsing: upload, PyMuPDF extraction per track, redaction, Gemini structured parse, grounding, versioned drafts | **built, 143 tests passing; needs your first live Gemini run** |
 | 3 | Job discovery: search profiles per track, JobSpy (LinkedIn/Naukri/Indeed), 0-5 trust score + scam flags, <=50 cap, DataFrame -> SQLite | **built; 306 automated tests passed at hand-off; needs your first live scrape before merging into `main`** |
-| 4 | Matching: jobs already carry their track; pick the best resume within that track, grounded scoring | next |
+| 4 | Matching: grounded evidence scoring (Gemini selects resume evidence, code verifies it), 20 jobs per confirmed batch, **75%+ = `matched`** | **built, 319 tests passing; needs your first live Gemini matching run** (see `PHASE4_CHECKLIST.md`) |
 | 5 | Tailoring: ATS keyword scan/canonicalization, PDF render | |
 | 6 | Orchestrator + approval-gated submitter | |
-| 7 | React frontend | |
+| 7 | React frontend | **started (rudimentary)**: sign-in/register, jobs table, stats, search profiles, start a run. No resume upload, PII form, match confirmation, or approval UI yet |
+
+## Where the code differs from the original plan (see `CHANGES_LOG.md`)
+- Matching is **cross-track aware**, not "best resume within the job's track only": the matcher sees the latest confirmed resume of every active track, prefers the job's own track, and may cite another track's fact when it is a materially stronger match. Every cited fact keeps its source profile/version/track. The job is still linked only to its own track's resume (DB triggers).
+- Registration/login enforce an 18+ age check (date of birth, DD/MM/YYYY).
 
 ## Job types never mix
 A search profile belongs to one track (ai_ml, frontend_web, full_stack, cybersecurity). Every job it finds is stored with that `track_tag`;

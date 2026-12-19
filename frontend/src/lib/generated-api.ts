@@ -418,7 +418,10 @@ export interface components {
     schemas: {
         /** Body_upload_resume_profiles_upload_post */
         Body_upload_resume_profiles_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Track Tag */
             track_tag: string;
@@ -610,6 +613,8 @@ export interface components {
             attempted: number;
             /** Matched */
             matched: number;
+            /** Below Threshold */
+            below_threshold: number;
             /** Failed */
             failed: number;
             /** Remaining */

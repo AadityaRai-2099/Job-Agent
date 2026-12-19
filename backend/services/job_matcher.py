@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .gemini import LLMClient, LLMError
 
 MATCH_SCHEMA_VERSION = "1"
-MATCH_BATCH_SIZE = 8
+MATCH_BATCH_SIZE = 20
+MATCH_THRESHOLD = 75  # fit_score (0-100) at or above which a job is promoted to status 'matched'
 _TOKEN = re.compile(r"[a-z0-9+#.]+")
 _STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "of", "on",
@@ -90,6 +91,10 @@ class MatchError(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+def qualifies(score: int | None) -> bool:
+    return score is not None and score >= MATCH_THRESHOLD
 
 
 def _norm(value: str) -> str:

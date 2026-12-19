@@ -214,7 +214,8 @@ class SearchRunOut(ApiModel):
 class MatchBatchOut(ApiModel):
     search_run_id: int
     attempted: int
-    matched: int
+    matched: int            # scored at or above the match threshold -> job status 'matched'
+    below_threshold: int    # scored fine but under the threshold -> job stays 'discovered'
     failed: int
     remaining: int
     awaiting_confirmation: bool

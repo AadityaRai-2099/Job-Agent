@@ -10,7 +10,7 @@ from .. import database as db
 from ..deps import get_current_user, get_db
 from ..resume_schemas import TRACKS
 from ..schemas import MatchBatchOut, SITE_CATALOG, SearchProfileIn, SearchProfileOut, SearchRunOut, SiteOut
-from ..services.job_matcher import MATCH_BATCH_SIZE
+from ..services.job_matcher import MATCH_BATCH_SIZE, MATCH_THRESHOLD
 from ..services.search_runner import decode_search_profile, match_pending_batch, run_search
 
 router = APIRouter(prefix="/search", tags=["search"])
@@ -121,13 +121,13 @@ def confirm_next_match_batch(run_id: int, request: Request, user=Depends(get_cur
     batch = match_pending_batch(conn, user["id"], run_id, request.app.state.llm)
     remaining = len(db.list_pending_match_jobs(conn, user["id"], run_id))
     audit = json.loads(run["audit"])
-    matching = audit.setdefault("matching", {"attempted": 0, "matched": 0, "failed": 0})
-    for key in ("attempted", "matched", "failed"):
+    matching = audit.setdefault("matching", {"attempted": 0, "matched": 0, "below_threshold": 0, "failed": 0})
+    for key in ("attempted", "matched", "below_threshold", "failed"):
         matching[key] = int(matching.get(key, 0)) + batch[key]
-    matching.update(batch_size=MATCH_BATCH_SIZE, remaining=remaining, awaiting_confirmation=remaining > 0)
+    matching.update(batch_size=MATCH_BATCH_SIZE, threshold=MATCH_THRESHOLD, remaining=remaining, awaiting_confirmation=remaining > 0)
     db.update_run_audit(conn, user["id"], run_id, json.dumps(audit))
     return MatchBatchOut(search_run_id=run_id, attempted=batch["attempted"], matched=batch["matched"],
-                         failed=batch["failed"], remaining=remaining, awaiting_confirmation=remaining > 0)
+                         below_threshold=batch["below_threshold"], failed=batch["failed"], remaining=remaining, awaiting_confirmation=remaining > 0)
 
 
 @router.get("/runs", response_model=list[SearchRunOut])

@@ -635,11 +635,14 @@ def list_pending_match_jobs(conn, user_id: int, run_id: int):
 
 
 def update_job_match(conn, user_id: int, job_id: int, *, profile_id: int | None, score: int | None,
-                     status: str, error: str | None, evidence_json: str | None) -> bool:
+                     status: str, error: str | None, evidence_json: str | None,
+                     job_status: str | None = None) -> bool:
+    """`status` is the scoring state (match_status). `job_status`, when given, also advances the job's lifecycle
+    status (e.g. 'matched' once the score clears the threshold); None leaves the lifecycle status untouched."""
     cur = conn.execute(
         "UPDATE jobs SET matched_profile_id = ?, match_score = ?, match_status = ?, match_error = ?, "
-        "match_evidence_json = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-        (profile_id, score, status, error, evidence_json, now_iso(), job_id, user_id))
+        "match_evidence_json = ?, status = COALESCE(?, status), updated_at = ? WHERE id = ? AND user_id = ?",
+        (profile_id, score, status, error, evidence_json, job_status, now_iso(), job_id, user_id))
     conn.commit()
     return cur.rowcount > 0
 

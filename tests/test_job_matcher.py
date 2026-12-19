@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from backend.services.job_matcher import MatchError, build_match_input, match_job, shortlist_jobs
+from backend.services.job_matcher import (MATCH_BATCH_SIZE, MATCH_THRESHOLD, MatchError, build_match_input,
+                                          match_job, qualifies, shortlist_jobs)
 
 
 class ReplyLLM:
@@ -16,7 +17,7 @@ class ReplyLLM:
 
 
 def resume(profile_id, track, parsed):
-    return {"profile_id": profile_id, "track_tag": track, "anonymized_profile_json": json.dumps(parsed)}
+    return {"profile_id": profile_id, "version_no": 1, "track_tag": track, "anonymized_profile_json": json.dumps(parsed)}
 
 
 def job(**overrides):
@@ -77,10 +78,15 @@ def test_unsupported_job_requirement_is_rejected():
 
 def test_shortlist_is_bounded_and_prefers_jobs_with_resume_evidence():
     rows = [resume(1, "ai_ml", {"skills": {"ml_frameworks": ["PyTorch"]}})]
-    jobs = [job(title=f"Role {i}", listed_skills=["Unrelated"], description="Unrelated task.") for i in range(9)]
+    jobs = [job(title=f"Role {i}", listed_skills=["Unrelated"], description="Unrelated task.") for i in range(MATCH_BATCH_SIZE + 1)]
     jobs.append(job(title="PyTorch Engineer"))
 
     selected = shortlist_jobs(jobs, rows)
 
-    assert len(selected) == 8
+    assert len(selected) == MATCH_BATCH_SIZE == 20
     assert selected[0]["title"] == "PyTorch Engineer"
+
+
+def test_threshold_is_75_and_inclusive():
+    assert MATCH_THRESHOLD == 75
+    assert qualifies(75) and qualifies(100) and not qualifies(74) and not qualifies(0) and not qualifies(None)

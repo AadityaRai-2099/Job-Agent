@@ -16,7 +16,7 @@ from .. import database as db
 from ..config import Settings
 from .gemini import LLMClient
 from .job_pipeline import evaluate, select_round_robin
-from .job_matcher import MATCH_BATCH_SIZE, MatchError, match_job, shortlist_jobs
+from .job_matcher import MATCH_BATCH_SIZE, MATCH_THRESHOLD, MatchError, match_job, qualifies, shortlist_jobs
 from .job_scraper import ScrapeError, Scraper
 
 log = logging.getLogger(__name__)
@@ -51,24 +51,27 @@ def run_search(db_path, settings: Settings, run_id: int, user_id: int, profile: 
 def match_pending_batch(conn, user_id: int, run_id: int, llm: LLMClient | None) -> dict:
     pending = [dict(row) for row in db.list_pending_match_jobs(conn, user_id, run_id)]
     if not pending or llm is None:
-        return {"attempted": 0, "matched": 0, "failed": 0, "remaining": len(pending)}
+        return {"attempted": 0, "matched": 0, "below_threshold": 0, "failed": 0, "remaining": len(pending)}
     resume_rows = db.list_latest_active_resume_versions(conn, user_id)
     if not resume_rows:
-        return {"attempted": 0, "matched": 0, "failed": 0, "remaining": len(pending)}
+        return {"attempted": 0, "matched": 0, "below_threshold": 0, "failed": 0, "remaining": len(pending)}
 
     selected = shortlist_jobs(pending, resume_rows, MATCH_BATCH_SIZE)
     track = pending[0]["track_tag"]
     primary = next((row for row in resume_rows if row["track_tag"] == track), None)
-    stats = {"attempted": len(selected), "matched": 0, "failed": 0, "remaining": len(pending) - len(selected)}
+    stats = {"attempted": len(selected), "matched": 0, "below_threshold": 0, "failed": 0,
+             "remaining": len(pending) - len(selected)}
     for job in selected:
         try:
             result = match_job(job, resume_rows, llm)
+            passed = qualifies(result.fit_score)
             db.update_job_match(
                 conn, user_id, job["id"], profile_id=primary["profile_id"] if primary else None,
                 score=result.fit_score, status="matched", error=None,
                 evidence_json=result.model_dump_json(exclude_none=False),
+                job_status="matched" if passed else None,   # scored below the threshold stays 'discovered'
             )
-            stats["matched"] += 1
+            stats["matched" if passed else "below_threshold"] += 1
         except MatchError as exc:
             db.update_job_match(conn, user_id, job["id"], profile_id=None, score=None, status="failed",
                                 error=exc.code, evidence_json=None)
@@ -134,7 +137,7 @@ def _run(conn, settings: Settings, run_id: int, user_id: int, profile: dict, scr
     audit = {"counts": counts, "rejection_reasons": dict(ev.rejection_reasons),
              "check_failures_by_site": {s: dict(c) for s, c in ev.check_failures.items()},
              "min_trust_score": settings.min_trust_score,
-             "matching": {**matching, "batch_size": MATCH_BATCH_SIZE,
+             "matching": {**matching, "batch_size": MATCH_BATCH_SIZE, "threshold": MATCH_THRESHOLD,
                           "awaiting_confirmation": matching["remaining"] > 0}}
     site_results = {k: {"requested": v["requested"], "returned": v["returned"], "error": v["error"]} for k, v in state.items()}
     db.finish_run(conn, run_id, status, json.dumps(site_results), json.dumps(audit), stored)
