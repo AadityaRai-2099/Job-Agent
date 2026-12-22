@@ -23,8 +23,8 @@ best-matching track's resume, renders a PDF, and queues it for **human approval*
 | 2 | Resume parsing: upload, PyMuPDF extraction per track, redaction, Gemini structured parse, grounding, versioned drafts | **built, 143 tests passing; needs your first live Gemini run** |
 | 3 | Job discovery: search profiles per track, JobSpy (LinkedIn/Naukri/Indeed), 0-5 trust score + scam flags, <=50 cap, DataFrame -> SQLite | **built; 306 automated tests passed at hand-off; needs your first live scrape before merging into `main`** |
 | 4 | Matching: grounded evidence scoring (Gemini selects resume evidence, code verifies it), 20 jobs per confirmed batch, **75%+ = `matched`** | **built, 319 tests passing; needs your first live Gemini matching run** (see `PHASE4_CHECKLIST.md`) |
-| 5 | Tailoring: ATS keyword scan/canonicalization, PDF render | |
-| 6 | Orchestrator + approval-gated submitter | |
+| 5 | Plan A, prepare-only: ranked review queue, your decision (approve/reject), your **original** resume back unchanged, posting link, advice-only tips, you mark it applied yourself. **No submit code exists** | **built, 343 tests passing; untested live** (see `PHASE5_CHECKLIST.md`) |
+| 6 | Orchestrator / future automation | |
 | 7 | React frontend | **started (rudimentary)**: sign-in/register, jobs table, stats, search profiles, start a run. No resume upload, PII form, match confirmation, or approval UI yet |
 
 ## Where the code differs from the original plan (see `CHANGES_LOG.md`)
@@ -39,7 +39,7 @@ resume/search profile of a different track or owner.
 ## Resume versions
 Every upload/edit creates an immutable draft version. Exactly one version per profile is `confirmed` (active) and only that one is
 read downstream (`database.get_active_version`). Older versions are kept, never read unless you ask for history or restore one.
-Original PDFs and filenames are never stored (SHA-256 only).
+Filenames are never stored. The uploaded PDF is stored only encrypted (Fernet, the PII key), so the exact file can be handed back after you approve a job; the parsed resume JSON stays PII-free.
 
 ## Run
 ```

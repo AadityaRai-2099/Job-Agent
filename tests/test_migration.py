@@ -33,7 +33,7 @@ def test_v1_database_migrates_without_losing_resume_content(tmp_path):
     assert "anonymized_profile_json" not in cols and "source_pdf_path" not in cols
     v = db.get_active_version(conn, 1, 1)
     assert v["version_no"] == 1 and v["status"] == "confirmed" and "legacy content" in v["anonymized_profile_json"]
-    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "5"
+    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "6"
     assert conn.execute("select count(*) from resume_profile_versions").fetchone()[0] == 1
     job_cols = {r["name"] for r in conn.execute("PRAGMA table_info(jobs)")}
     assert {"track_tag", "match_status", "match_evidence_json"} <= job_cols  # chained v1 -> v5
@@ -43,7 +43,7 @@ def test_fresh_database_starts_at_v4(tmp_path):
     db.init_db(tmp_path / "new.db")
     conn = db.connect(tmp_path / "new.db")
     assert "date_of_birth" in {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
-    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "5"
+    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "6"
 
 
 def test_v3_database_migrates_user_date_of_birth_column(tmp_path):
@@ -64,7 +64,7 @@ def test_v3_database_migrates_user_date_of_birth_column(tmp_path):
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
     assert "date_of_birth" in cols
     assert conn.execute("select date_of_birth from users where id=1").fetchone()[0] is None
-    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "5"
+    assert conn.execute("select value from schema_meta where key='schema_version'").fetchone()[0] == "6"
 
 
 V2_JOBS = """

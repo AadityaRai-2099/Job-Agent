@@ -5,7 +5,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS resume_profiles (
 CREATE INDEX IF NOT EXISTS idx_profiles_user_track ON resume_profiles(user_id, track_tag);
 
 -- Immutable versions. Old versions are kept forever (until the profile is deleted) but never read by the pipeline:
--- only the single 'confirmed' version is "active".  PII-free by construction. Original PDFs are never stored.
+-- only the single 'confirmed' version is "active".  PII-free by construction. The uploaded PDF itself lives ONLY encrypted, in resume_originals below.
 CREATE TABLE IF NOT EXISTS resume_profile_versions (
     id                      INTEGER PRIMARY KEY AUTOINCREMENT,
     profile_id              INTEGER NOT NULL REFERENCES resume_profiles(id) ON DELETE CASCADE,
@@ -69,6 +69,15 @@ CREATE TABLE IF NOT EXISTS resume_profile_versions (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_one_confirmed_per_profile
     ON resume_profile_versions(profile_id) WHERE status = 'confirmed';
+
+-- The exact file the user uploaded, kept so it can be handed back unchanged. Fernet-encrypted with the PII key (the
+-- file contains contact details); the filename is still never stored. Separate table so version reads stay light.
+CREATE TABLE IF NOT EXISTS resume_originals (
+    version_id  INTEGER PRIMARY KEY REFERENCES resume_profile_versions(id) ON DELETE CASCADE,
+    pdf_enc     BLOB NOT NULL,
+    sha256      TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
 
 -- Phase 3: how a user searches (one profile per track/search), and an audit row per run (counts only, no content).
 CREATE TABLE IF NOT EXISTS search_profiles (
@@ -439,6 +448,34 @@ def add_version(conn, profile_id: int, profile_json: str, schema_version: str,
 
 def list_versions(conn, profile_id: int):
     return conn.execute("SELECT * FROM resume_profile_versions WHERE profile_id = ? ORDER BY version_no", (profile_id,)).fetchall()
+
+
+# ---- resume_originals (the user's own uploaded PDF, encrypted) -----------------------------------------------
+def put_original(conn, version_id: int, pdf_enc: bytes, sha256: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO resume_originals(version_id, pdf_enc, sha256, created_at) VALUES (?, ?, ?, ?)",
+                 (version_id, pdf_enc, sha256, now_iso()))
+    conn.commit()
+
+
+def get_original(conn, user_id: int, version_id: int):
+    """Encrypted original for a version, only if the version belongs to `user_id`."""
+    return conn.execute(
+        "SELECT o.pdf_enc, o.sha256 FROM resume_originals o JOIN resume_profile_versions v ON v.id = o.version_id "
+        "JOIN resume_profiles p ON p.id = v.profile_id WHERE o.version_id = ? AND p.user_id = ?",
+        (version_id, user_id)).fetchone()
+
+
+def has_original(conn, version_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM resume_originals WHERE version_id = ?", (version_id,)).fetchone() is not None
+
+
+def set_job_status(conn, user_id: int, job_id: int, new: str, allowed_from: tuple[str, ...]) -> bool:
+    """Move a job to `new` only from one of `allowed_from` (atomic compare-and-set). The user's decisions go through here."""
+    marks = ", ".join("?" for _ in allowed_from)
+    cur = conn.execute(f"UPDATE jobs SET status = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ({marks})",
+                       (new, now_iso(), job_id, user_id, *allowed_from))
+    conn.commit()
+    return cur.rowcount == 1
 
 
 def get_version(conn, profile_id: int, version_no: int):

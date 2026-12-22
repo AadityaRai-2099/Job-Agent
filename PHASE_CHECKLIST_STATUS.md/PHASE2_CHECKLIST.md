@@ -21,7 +21,7 @@ Pydantic validation (the chosen track's schema only) -> **leak check #2a** (raw 
 | Model output with personal details is rejected | `test_model_output_with_personal_details_is_rejected` |
 | Nothing the resume doesn't say survives (invented skills, metrics, jobs, summaries dropped and reported by path) | `test_grounding.py`, `test_ungrounded_content_is_dropped_and_reported` |
 | Bad JSON / wrong schema -> bounded retries -> reject, nothing stored | `test_retries_then_succeeds`, `test_gives_up_after_retry_budget`, `test_wrong_track_shape_is_rejected` |
-| Original PDF + filename never stored; SHA-256 only; identical re-upload is a no-op | `test_original_pdf_and_filename_are_never_stored`, `test_hash_stored_instead_of_filename...` |
+| Filename never stored; original PDF never stored in plaintext (**Phase 5 keeps it encrypted**, see `PHASE5_CHECKLIST.md`); SHA-256 for duplicate detection; identical re-upload is a no-op | `test_original_pdf_and_filename_are_never_stored_in_plaintext`, `test_hash_stored_instead_of_filename...` |
 | Gemini errors mapped (502/503) without echoing content or keys | `test_llm_failures_are_mapped_and_do_not_leak` |
 | Resume text treated as data (prompt-injection framing) | `test_prompt_injection_text_in_resume_is_just_data` |
 | Versions immutable; drafts never active; one confirmed version enforced by the DB; old versions kept, read only on request | `test_versions.py` |

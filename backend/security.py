@@ -48,6 +48,16 @@ class FieldCipher:
             raise ValueError("PII decryption failed (wrong PII_ENCRYPTION_KEY or corrupted data)") from exc
 
 
+    def encrypt_bytes(self, data: bytes) -> bytes:
+        return self._f.encrypt(data)
+
+    def decrypt_bytes(self, token: bytes) -> bytes:
+        try:
+            return self._f.decrypt(token)
+        except InvalidToken as exc:
+            raise ValueError("Decryption failed (wrong PII_ENCRYPTION_KEY or corrupted data)") from exc
+
+
 def new_session_token() -> str:
     return secrets.token_urlsafe(32)
 

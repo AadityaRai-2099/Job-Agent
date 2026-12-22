@@ -395,6 +395,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/applications/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Queue
+         * @description Jobs that cleared the match threshold, best first. `max_experience_years` is how much experience you have (default 1).
+         */
+        get: operations["queue_applications_queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Review */
+        get: operations["review_applications__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{job_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Resume
+         * @description The exact file you uploaded (byte for byte), for the resume this job was matched with. Available after you approve.
+         */
+        get: operations["download_resume_applications__job_id__resume_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{job_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve */
+        post: operations["approve_applications__job_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{job_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: operations["reject_applications__job_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{job_id}/applied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Applied
+         * @description You tell us you applied yourself. This only records your word; nothing is sent anywhere.
+         */
+        post: operations["mark_applied_applications__job_id__applied_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/applications/{job_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen */
+        post: operations["reopen_applications__job_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -416,6 +544,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ApplicationOut */
+        ApplicationOut: {
+            job: components["schemas"]["JobOut"];
+            /** Rank Score */
+            rank_score: number;
+            /** Rank Factors */
+            rank_factors: {
+                [key: string]: components["schemas"]["RankFactor"];
+            };
+            /** Required Years */
+            required_years?: number | null;
+            apply: components["schemas"]["ApplyLinks"];
+            resume: components["schemas"]["ResumeInfo"];
+            /** Tips */
+            tips: components["schemas"]["ResumeTip"][];
+            /** Next Actions */
+            next_actions: string[];
+        };
+        /** ApplyLinks */
+        ApplyLinks: {
+            /** Posting Url */
+            posting_url?: string | null;
+            /** Company Url */
+            company_url?: string | null;
+            /** Site */
+            site: string;
+        };
         /** Body_upload_resume_profiles_upload_post */
         Body_upload_resume_profiles_upload_post: {
             /**
@@ -434,6 +589,13 @@ export interface components {
             target_roles: string[];
             /** Profile Id */
             profile_id?: number | null;
+        };
+        /** DecisionOut */
+        DecisionOut: {
+            /** Job Id */
+            job_id: number;
+            /** Status */
+            status: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -668,6 +830,48 @@ export interface components {
              */
             other_links: string[];
         };
+        /** QueueItem */
+        QueueItem: {
+            /** Job Id */
+            job_id: number;
+            /** Title */
+            title: string;
+            /** Company */
+            company?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Work Mode */
+            work_mode: string;
+            /** Site */
+            site: string;
+            /** Track Tag */
+            track_tag: string;
+            /** Status */
+            status: string;
+            /** Match Score */
+            match_score?: number | null;
+            /** Trust Score */
+            trust_score: number;
+            /** Date Posted */
+            date_posted?: string | null;
+            /** Rank Score */
+            rank_score: number;
+            /** Rank Factors */
+            rank_factors: {
+                [key: string]: components["schemas"]["RankFactor"];
+            };
+            /** Apply Url */
+            apply_url?: string | null;
+        };
+        /** RankFactor */
+        RankFactor: {
+            /** Value */
+            value: number;
+            /** Points */
+            points: number;
+            /** Note */
+            note: string;
+        };
         /** RegisterRequest */
         RegisterRequest: {
             /** Username */
@@ -676,6 +880,27 @@ export interface components {
             password: string;
             /** Date Of Birth */
             date_of_birth: string;
+        };
+        /** ResumeInfo */
+        ResumeInfo: {
+            /** Profile Id */
+            profile_id?: number | null;
+            /** Label */
+            label?: string | null;
+            /** Track Tag */
+            track_tag?: string | null;
+            /** Version No */
+            version_no?: number | null;
+            /**
+             * Original Available
+             * @default false
+             */
+            original_available: boolean;
+            /**
+             * Download Available
+             * @default false
+             */
+            download_available: boolean;
         };
         /**
          * ResumeProfileCreate
@@ -736,6 +961,21 @@ export interface components {
             created_at: string;
             /** Updated At */
             updated_at: string;
+        };
+        /** ResumeTip */
+        ResumeTip: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "keywords" | "wording" | "style" | "format";
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "this_job" | "general";
+            /** Text */
+            text: string;
         };
         /**
          * SearchProfileIn
@@ -1849,6 +2089,228 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    queue_applications_queue_get: {
+        parameters: {
+            query?: {
+                track_tag?: string | null;
+                status?: "matched" | "approved" | "submitted" | "rejected";
+                max_experience_years?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_applications__job_id__get: {
+        parameters: {
+            query?: {
+                max_experience_years?: number;
+            };
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplicationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_resume_applications__job_id__resume_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_applications__job_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_applications__job_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_applied_applications__job_id__applied_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_applications__job_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"];
                 };
             };
             /** @description Validation Error */

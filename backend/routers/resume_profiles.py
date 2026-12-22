@@ -118,7 +118,9 @@ def upload(request: Request, response: Response, file: UploadFile = File(...), t
         digest = sha256_hex(data)
         if profile is not None:
             latest = db.get_latest_version(conn, profile["id"])
-            if latest and latest["source_sha256"] == digest:  # identical re-upload is a no-op
+            if latest and latest["source_sha256"] == digest:  # identical re-upload: no new version, no Gemini call
+                if not db.has_original(conn, latest["id"]):  # versions uploaded before originals were kept: attach it now
+                    db.put_original(conn, latest["id"], request.app.state.cipher.encrypt_bytes(data), digest)
                 response.status_code = 200
                 return _version_out(latest, duplicate=True)
         result = parse_resume(data, spec, pii, llm, settings)
@@ -129,7 +131,9 @@ def upload(request: Request, response: Response, file: UploadFile = File(...), t
         conn, user["id"], spec.slug, meta.label, json.dumps(meta.target_roles))
     vno = db.add_version(conn, pid, json.dumps(result.profile, ensure_ascii=False), spec.schema_version, digest,
                          json.dumps(result.meta))
-    return _version_out(db.get_version(conn, pid, vno))
+    version = db.get_version(conn, pid, vno)
+    db.put_original(conn, version["id"], request.app.state.cipher.encrypt_bytes(data), digest)
+    return _version_out(version)
 
 
 # ---- manual JSON path -----------------------------------------------------------------------------------

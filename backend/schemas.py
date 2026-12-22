@@ -282,3 +282,64 @@ class JobOut(JobSummary):
 class JobList(ApiModel):
     total: int
     items: list[JobSummary]
+
+
+# ---- Phase 5: review queue, original resume, tips, user decisions ------------------------------------------------
+class RankFactor(ApiModel):
+    value: float            # 0..1
+    points: float
+    note: str
+
+
+class QueueItem(ApiModel):
+    job_id: int
+    title: str
+    company: str | None = None
+    location: str | None = None
+    work_mode: str
+    site: str
+    track_tag: str
+    status: str
+    match_score: float | None = None
+    trust_score: int
+    date_posted: str | None = None
+    rank_score: int
+    rank_factors: dict[str, RankFactor]
+    apply_url: str | None = None
+
+
+class ApplyLinks(ApiModel):
+    posting_url: str | None = None      # the job page on the site we found it on (LinkedIn / Indeed / Naukri)
+    company_url: str | None = None
+    site: str
+
+
+class ResumeInfo(ApiModel):
+    profile_id: int | None = None
+    label: str | None = None
+    track_tag: str | None = None
+    version_no: int | None = None
+    original_available: bool = False
+    download_available: bool = False    # only after you approve the job
+
+
+class ResumeTip(ApiModel):
+    kind: Literal["keywords", "wording", "style", "format"]
+    scope: Literal["this_job", "general"]
+    text: str
+
+
+class ApplicationOut(ApiModel):
+    job: JobOut
+    rank_score: int
+    rank_factors: dict[str, RankFactor]
+    required_years: float | None = None
+    apply: ApplyLinks
+    resume: ResumeInfo
+    tips: list[ResumeTip]               # advice only: nothing in your resume is ever changed
+    next_actions: list[str]
+
+
+class DecisionOut(ApiModel):
+    job_id: int
+    status: str

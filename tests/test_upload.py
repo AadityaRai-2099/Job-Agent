@@ -68,7 +68,8 @@ def test_leak_check_blocks_gemini_if_redaction_fails(client_pii, llm, monkeypatc
     assert client_pii.get("/resume-profiles").json() == []
 
 
-def test_original_pdf_and_filename_are_never_stored(client_pii, settings):
+def test_original_pdf_and_filename_are_never_stored_in_plaintext(client_pii, settings):
+    # Since Phase 5 the upload IS kept, but only as an encrypted blob (resume_originals); the filename is still never stored.
     assert up(client_pii).status_code == 201
     assert up(client_pii, pdf=b"%PDF-1.4 broken").status_code == 422
     assert up(client_pii, pdf=make_pdf(pages=9)).status_code == 422

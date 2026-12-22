@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from .config import Settings, load_settings
 from .database import init_db
-from .routers import auth, jobs, profile, resume_profiles, search
+from .routers import applications, auth, jobs, profile, resume_profiles, search
 from .security import FieldCipher, LoginRateLimiter
 from .services.gemini import GeminiClient, LLMClient
 from .services.job_scraper import Scraper, make_subprocess_scraper
@@ -70,6 +70,7 @@ def create_app(settings: Settings | None = None, llm: LLMClient | None = None, s
     app.include_router(resume_profiles.router)
     app.include_router(search.router)
     app.include_router(jobs.router)
+    app.include_router(applications.router)
 
     @app.get("/health")
     def health():

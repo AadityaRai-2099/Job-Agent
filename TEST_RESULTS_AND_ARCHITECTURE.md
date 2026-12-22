@@ -108,7 +108,7 @@ The automated vault tests use generated per-test keys and disposable databases. 
 3. The text is normalized and redacted. A PII leak check runs before any Gemini request; if personal details survive redaction, processing stops.
 4. The redacted text and track-specific instructions are sent to Gemini for JSON output. Invalid JSON or schema output is retried within a configured bound.
 5. Candidate output is checked for PII, validated against that track’s schema, and grounded against the source text. Unsupported details are removed; the final result is checked for PII again.
-6. Only the validated, PII-free profile is saved as a draft version. A SHA-256 digest supports duplicate-upload detection; the original PDF and filename are not retained. The user must explicitly activate/confirm a version before it becomes the active profile.
+6. Only the validated, PII-free profile is saved as a draft version. A SHA-256 digest supports duplicate-upload detection; the filename is never stored. Since Phase 5 the uploaded PDF is kept only as a Fernet-encrypted blob (`resume_originals`) so it can be returned unchanged after you approve a job. The user must explicitly activate/confirm a version before it becomes the active profile.
 
 ### 4. Job search and storage
 
