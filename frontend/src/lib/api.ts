@@ -4,10 +4,14 @@ import type {
   SearchProfile,
   SearchProfileInput,
   SearchRun,
+  MatchBatch,
   Site,
   Track,
   User,
   ResumeVersion,
+  ResumeProfile,
+  PIIIn,
+  PIIOut,
 } from "@/lib/api-contract";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api";
@@ -63,19 +67,33 @@ export const api = {
       body: JSON.stringify(body),
     }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
-  jobs: () => request<JobList>("/jobs?limit=100&sort=newest"),
+  jobs: (filters: { status?: string; sort?: "newest" | "trust" | "salary" | "match"; limit?: number } = {}) => {
+    const params = new URLSearchParams({ limit: String(filters.limit ?? 100), sort: filters.sort ?? "newest" });
+    if (filters.status) params.set("status", filters.status);
+    return request<JobList>(`/jobs?${params.toString()}`);
+  },
   stats: () => request<JobStats[]>("/jobs/stats"),
   tracks: () => request<Track[]>("/tracks"),
-  uploadResume: (file: File, trackTag: string) => {
+  uploadResume: (file: File, trackTag: string, profileId?: number) => {
     const body = new FormData();
     body.append("file", file);
     body.append("track_tag", trackTag);
     body.append("label", file.name.replace(/\.[^.]+$/, "") || "Uploaded résumé");
+    if (profileId !== undefined) body.append("profile_id", String(profileId));
     return request<ResumeVersion>("/resume-profiles/upload", {
       method: "POST",
       body,
     });
   },
+  activateResumeVersion: (profileId: number, versionNo: number) =>
+    request<ResumeVersion>(`/resume-profiles/${profileId}/versions/${versionNo}/activate`, { method: "POST" }),
+  resumeProfiles: () => request<ResumeProfile[]>("/resume-profiles"),
+  profilePii: () => request<PIIOut>("/profile/pii"),
+  saveProfilePii: (body: PIIIn) =>
+    request<PIIOut>("/profile/pii", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   searchProfiles: () => request<SearchProfile[]>("/search/profiles"),
   runs: () => request<SearchRun[]>("/search/runs"),
   sites: () => request<Site[]>("/search/sites"),
@@ -84,6 +102,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  updateSearchProfile: (profileId: number, body: SearchProfileInput) =>
+    request<SearchProfile>(`/search/profiles/${profileId}`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   startSearch: (profileId: number) =>
     request<SearchRun>(`/search/profiles/${profileId}/runs`, { method: "POST" }),
+  matchNextBatch: (runId: number) =>
+    request<MatchBatch>(`/search/runs/${runId}/match-next`, { method: "POST" }),
 };

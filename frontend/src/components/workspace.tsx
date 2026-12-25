@@ -1,12 +1,12 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BriefcaseBusiness, LayoutDashboard, Search, ClipboardList, FileText,
-  CircleHelp, LogOut, MapPin, ExternalLink, Upload, Download,
+  CircleHelp, LogOut, MapPin, ExternalLink, Upload,
   Send, ChevronDown, Bell,
 } from "lucide-react";
-import type { Job, User } from "@/lib/api-contract";
-import { api } from "@/lib/api";
+import type { Job, SearchProfileInput, SearchRun, User } from "@/lib/api-contract";
+import { ApiError, api } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
 
 type Props = { user: User };
@@ -79,9 +79,30 @@ export function Workspace({ user }: Props) {
 }
 
 function Dashboard({ onNavigate }: { onNavigate: (page: Page) => void }) {
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
-  const profiles = useQuery({ queryKey: ["search-profiles"], queryFn: api.searchProfiles });
+  const queryClient = useQueryClient();
+  const jobs = useQuery({ queryKey: ["jobs", "matched"], queryFn: () => api.jobs({ status: "matched", sort: "match" }) });
+  const runs = useQuery({
+    queryKey: ["search-runs"],
+    queryFn: api.runs,
+    refetchInterval: (query) => query.state.data?.some((run) => run.status === "running") ? 3000 : false,
+  });
+  const latestRun = runs.data?.[0];
   const items = jobs.data?.items ?? [];
+  const matchNext = useMutation({
+    mutationFn: api.matchNextBatch,
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["search-runs"] }),
+        queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+      ]);
+    },
+  });
+
+  useEffect(() => {
+    if (latestRun && latestRun.status !== "running") {
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+    }
+  }, [latestRun?.id, latestRun?.status, latestRun?.finished_at, queryClient]);
 
   return (
     <div className="page-stack">
@@ -90,25 +111,41 @@ function Dashboard({ onNavigate }: { onNavigate: (page: Page) => void }) {
         <div className="upload-card">
           <div className="upload-drop" onDragOver={(event) => event.preventDefault()}>
             <span className="upload-icon"><Upload size={20} /></span>
-            <strong>Upload your résumé</strong>
-            <p>PDF, up to 5 MB</p>
+            <strong>Build your job matches</strong>
+            <p>Upload a PDF résumé, confirm the parsed version, then choose where to search.</p>
             <ResumeUploader />
           </div>
-          {profiles.data?.[0] && (
-            <div className="matched-profile">
-              <span className="status-dot" />
-              <div><strong>Matching with Alex_Morgan_Resume.pdf</strong><p>Use your latest résumé to get more relevant job matches.</p></div>
-            </div>
-          )}
         </div>
 
         <div className="dashboard-right">
-          <div className="section-heading"><div><strong>Recommended jobs</strong><span>{items.length} matches</span></div><button onClick={() => onNavigate("jobs")}>Browse jobs</button></div>
+          <div className="section-heading"><div><strong>Recommended jobs</strong><span>{jobs.data?.total ?? 0} resume matches</span></div><button onClick={() => onNavigate("jobs")}>Browse jobs</button></div>
           <div className="recommended-list">
-            {(items.length ? items.slice(0, 4) : fallbackJobs).map((job, index) => (
+            {items.slice(0, 4).map((job, index) => (
               <JobRow key={job.title + index} job={job} />
             ))}
+            {jobs.isPending && <p className="job-empty">Loading resume matches…</p>}
+            {!jobs.isPending && !jobs.isError && items.length === 0 && (
+              <p className="job-empty">
+                {latestRun?.status === "running"
+                  ? "Searching job boards. Your resume matches will appear here."
+                  : latestRun?.status === "completed" || latestRun?.status === "partial"
+                    ? latestRun.stored_count > 0
+                      ? "Jobs were found, but none have a confirmed resume match yet. Check your Gemini setup and run status."
+                      : "The search finished without finding eligible jobs. Try broader job titles or another location."
+                    : "Upload and confirm a résumé, then start a search to get real job matches."}
+              </p>
+            )}
+            {jobs.isError && <p className="job-empty">Could not load matched jobs: {jobs.error.message}</p>}
           </div>
+          {latestRun && remainingMatchCount(latestRun) > 0 && (
+            <div className="match-more">
+              <span>{remainingMatchCount(latestRun)} more search results are waiting for resume matching.</span>
+              <button onClick={() => matchNext.mutate(latestRun.id)} disabled={matchNext.isPending}>
+                {matchNext.isPending ? "Matching…" : "Match next batch"}
+              </button>
+              {matchNext.isError && <p role="alert">Could not match the next batch: {matchNext.error.message}</p>}
+            </div>
+          )}
         </div>
       </section>
     </div>
@@ -116,12 +153,16 @@ function Dashboard({ onNavigate }: { onNavigate: (page: Page) => void }) {
 }
 
 function JobsPage() {
-  const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
+  const [sort, setSort] = useState<"match" | "newest">("match");
+  const jobs = useQuery({ queryKey: ["jobs", "matched", sort], queryFn: () => api.jobs({ status: "matched", sort }) });
   const [query, setQuery] = useState("");
-  const [bestMatch, setBestMatch] = useState(true);
-  const source = jobs.data?.items?.length ? jobs.data.items : fallbackJobs;
+  const [location, setLocation] = useState("");
+  const [jobType, setJobType] = useState("");
+  const source = jobs.data?.items ?? [];
   const filtered = source.filter((job) =>
-    `${job.title} ${job.company ?? ""} ${job.location ?? ""}`.toLowerCase().includes(query.toLowerCase()),
+    `${job.title} ${job.company ?? ""} ${job.location ?? ""}`.toLowerCase().includes(query.toLowerCase()) &&
+    (job.location ?? "").toLowerCase().includes(location.toLowerCase()) &&
+    (!jobType || (job.job_type ?? "").split(",").includes(jobType)),
   );
 
   return (
@@ -129,12 +170,15 @@ function JobsPage() {
       <PageHeading eyebrow="JOB DISCOVERY" title="Find jobs" description="Browse roles matched to your resume, skills, and experience." />
       <section className="job-toolbar">
         <label className="search-field"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search job titles or companies" /></label>
-        <label className="toolbar-select"><MapPin size={15} /><input placeholder="Location" /></label>
-        <select aria-label="Job type"><option>Job type</option><option>Full-time</option><option>Remote</option></select>
-        <button className="sort-button" onClick={() => setBestMatch((value) => !value)}>{bestMatch ? "Best match" : "Newest"} <ChevronDown size={14} /></button>
+        <label className="toolbar-select"><MapPin size={15} /><input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="Location" /></label>
+        <select aria-label="Job type" value={jobType} onChange={(event) => setJobType(event.target.value)}>
+          <option value="">All job types</option><option value="internship">Internship</option><option value="fulltime">Full-time</option>
+          <option value="parttime">Part-time</option><option value="contract">Contract</option>
+        </select>
+        <button className="sort-button" onClick={() => setSort((value) => value === "match" ? "newest" : "match")}>{sort === "match" ? "Best match" : "Newest"} <ChevronDown size={14} /></button>
       </section>
       <div className="job-list">
-        {(filtered.length ? filtered : source).map((job, index) => (
+        {filtered.map((job, index) => (
           <article className="job-card" key={job.title + index}>
             <div className="job-card-main">
               <div className="company-mark">{(job.company ?? "C").slice(0, 1)}</div>
@@ -142,12 +186,17 @@ function JobsPage() {
             </div>
             <div className="job-card-end">
               <strong>{job.salary_monthly_max ? `${job.salary_currency ?? "INR"} ${Math.round(job.salary_monthly_max).toLocaleString()}` : "Salary not listed"}</strong>
-              <div><span>{96 - index}% match</span><a href={job.job_url} target="_blank" rel="noreferrer">View job <ExternalLink size={13} /></a></div>
+              <div><span>{job.match_score === null ? "Score unavailable" : `${job.match_score}% resume fit`}</span><a href={job.job_url} target="_blank" rel="noreferrer">View job <ExternalLink size={13} /></a></div>
             </div>
           </article>
         ))}
+        {jobs.isPending && <p className="job-empty">Loading resume-matched jobs…</p>}
+        {jobs.isError && <p className="job-empty">Could not load matched jobs: {jobs.error.message}</p>}
+        {!jobs.isPending && !jobs.isError && filtered.length === 0 && (
+          <p className="job-empty">{query ? "No matched jobs fit that search." : "No resume-matched jobs yet. Upload and confirm a résumé, then start a search from the dashboard."}</p>
+        )}
       </div>
-      <div className="pagination"><span>Showing 1–5 of {source.length} jobs</span><button>Next page</button></div>
+      <div className="pagination"><span>Showing {filtered.length} of {jobs.data?.total ?? 0} matched jobs</span></div>
     </div>
   );
 }
@@ -197,24 +246,42 @@ function ApplicationsPage() {
 }
 
 function ResumesPage() {
-  const [primary, setPrimary] = useState("Alex_Morgan_Resume.pdf");
+  const queryClient = useQueryClient();
+  const resumes = useQuery({ queryKey: ["resume-profiles"], queryFn: api.resumeProfiles });
+  const activate = useMutation({
+    mutationFn: ({ profileId, versionNo }: { profileId: number; versionNo: number }) =>
+      api.activateResumeVersion(profileId, versionNo),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["resume-profiles"] });
+    },
+  });
   return (
     <div className="page-stack">
       <PageHeading eyebrow="DOCUMENT LIBRARY" title="Resumes" description="Manage the files you use to match with jobs and apply." />
       <section className="resume-grid">
         <div className="resume-panel">
-          <div className="resume-count"><strong>Uploaded résumés</strong><span>2 files</span></div>
-          {[
-            ["Alex_Morgan_Resume.pdf", "PDF · 248 KB · Uploaded Dec 15, 2026"],
-            ["Alex_Morgan_Product_Design.docx", "DOCX · 96 KB · Uploaded Dec 2, 2026"],
-          ].map(([name, details]) => (
-            <article className="resume-file" key={name}>
-              <span className="file-icon"><FileText size={18} /></span>
-              <div><strong>{name}</strong><p>{details}</p></div>
-              {primary === name ? <b className="primary-badge">Primary résumé</b> : <button onClick={() => setPrimary(name)}>Set as primary</button>}
-              <button aria-label={`Download ${name}`}><Download size={15} /></button>
-            </article>
-          ))}
+          <div className="resume-count"><strong>Your résumé profiles</strong><span>{resumes.data?.length ?? 0}</span></div>
+          {resumes.data?.map((resume) => {
+            const latestVersionNo = resume.latest_version_no;
+            return (
+              <article className="resume-file" key={resume.id}>
+                <span className="file-icon"><FileText size={18} /></span>
+                <div>
+                  <strong>{resume.label}</strong>
+                  <p>{resume.track_tag.replace(/_/g, " ")} · {resume.latest_status ?? "No parsed version"} · {resume.active_version_no === null ? "Not confirmed" : `Active v${resume.active_version_no}`}</p>
+                </div>
+                {resume.latest_status === "draft" && latestVersionNo !== null
+                  ? <button onClick={() => activate.mutate({ profileId: resume.id, versionNo: latestVersionNo })} disabled={activate.isPending}>Confirm latest</button>
+                  : resume.active_version_no !== null && <b className="primary-badge">Confirmed</b>}
+              </article>
+            );
+          })}
+          {resumes.isPending && <p className="job-empty">Loading your résumé profiles…</p>}
+          {resumes.isError && <p className="job-empty">Could not load résumé profiles: {resumes.error.message}</p>}
+          {!resumes.isPending && !resumes.isError && resumes.data?.length === 0 && (
+            <p className="job-empty">No résumés uploaded yet. Add one to start finding relevant jobs.</p>
+          )}
+          {activate.isError && <p className="job-empty" role="alert">Could not confirm résumé: {activate.error.message}</p>}
         </div>
         <div className="resume-panel resume-upload">
           <strong>Add another résumé</strong>
@@ -233,16 +300,118 @@ function ResumesPage() {
 
 function ResumeUploader() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
   const [trackTag, setTrackTag] = useState("");
+  const [showProfileForm, setShowProfileForm] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [uploadError, setUploadError] = useState("");
+  const [searchTerms, setSearchTerms] = useState("");
+  const [location, setLocation] = useState("");
+  const [country, setCountry] = useState<SearchProfileInput["country"]>("india");
+  const [jobType, setJobType] = useState<SearchProfileInput["job_type"]>("fulltime");
+  const [workModes, setWorkModes] = useState<SearchProfileInput["work_modes"]>(["remote", "hybrid", "onsite"]);
+  const [sites, setSites] = useState<SearchProfileInput["sites"]>(["linkedin", "indeed"]);
   const tracks = useQuery({ queryKey: ["tracks"], queryFn: api.tracks });
+  const profile = useQuery({
+    queryKey: ["profile-pii"],
+    queryFn: api.profilePii,
+    retry: false,
+  });
   const upload = useMutation({
-    mutationFn: ({ file, tag }: { file: File; tag: string }) => api.uploadResume(file, tag),
+    mutationFn: async ({ file, tag }: { file: File; tag: string }) => {
+      const profiles = await api.resumeProfiles();
+      const sameTrack = profiles.filter((item) => item.track_tag === tag);
+      const target = sameTrack.find((item) => item.is_active && item.active_version_no !== null)
+        ?? sameTrack.find((item) => item.is_active);
+      return api.uploadResume(file, tag, target?.id);
+    },
+    onSuccess: async () => {
+      setSearchTerms(defaultSearchTerms(trackTag));
+      setUploadError("");
+      await queryClient.invalidateQueries({ queryKey: ["resume-profiles"] });
+    },
+  });
+  const findJobs = useMutation({
+    mutationFn: async (preferences: SearchProfileInput) => {
+      const version = upload.data;
+      if (!version) throw new Error("Upload a résumé before starting a search.");
+      await api.activateResumeVersion(version.profile_id, version.version_no);
+      const existing = (await api.searchProfiles()).find((item) => item.track_tag === preferences.track_tag);
+      const searchProfile = existing
+        ? await api.updateSearchProfile(existing.id, preferences)
+        : await api.createSearchProfile(preferences);
+      return api.startSearch(searchProfile.id);
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["search-runs"] }),
+        queryClient.invalidateQueries({ queryKey: ["search-profiles"] }),
+        queryClient.invalidateQueries({ queryKey: ["jobs"] }),
+      ]);
+    },
   });
 
   function chooseFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (file && trackTag) upload.mutate({ file, tag: trackTag });
+    setUploadError("");
+    if (file && trackTag) {
+      if (profile.error instanceof ApiError && profile.error.status === 404) {
+        setShowProfileForm(true);
+      } else if (profile.isError) {
+        setUploadError(`Could not check your saved profile details: ${profile.error.message}`);
+      } else if (profile.isSuccess) {
+        upload.mutate({ file, tag: trackTag });
+      }
+    }
     event.target.value = "";
+  }
+
+  function startSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const terms = searchTerms.split(",").map((term) => term.trim()).filter(Boolean);
+    if (terms.length === 0 || terms.length > 3) {
+      setUploadError("Enter one to three job titles, separated by commas.");
+      return;
+    }
+    if (workModes.length === 0 || sites.length === 0) {
+      setUploadError("Choose at least one work mode and one job site.");
+      return;
+    }
+    setUploadError("");
+    findJobs.mutate({
+      track_tag: trackTag,
+      label: `${trackTag} job search`,
+      search_terms: terms,
+      job_type: jobType,
+      location,
+      country,
+      work_modes: workModes,
+      min_stipend_monthly: null,
+      currency: currencyForCountry(country),
+      sites,
+      posted_within_days: 14,
+    });
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setProfileError("");
+    try {
+      await api.saveProfilePii({
+        full_name: String(form.get("full_name") ?? ""),
+        email: String(form.get("email") ?? ""),
+        phone: String(form.get("phone") ?? ""),
+        linkedin_url: String(form.get("linkedin_url") ?? ""),
+        github_url: String(form.get("github_url") ?? "") || null,
+        portfolio_url: String(form.get("portfolio_url") ?? "") || null,
+        other_links: [],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["profile-pii"] });
+      setShowProfileForm(false);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "Could not save profile details.");
+    }
   }
 
   return (
@@ -251,7 +420,14 @@ function ResumeUploader() {
         Résumé type
         <select
           value={trackTag}
-          onChange={(event) => setTrackTag(event.target.value)}
+          onChange={(event) => {
+            if (event.target.value !== trackTag) {
+              upload.reset();
+              findJobs.reset();
+            }
+            setTrackTag(event.target.value);
+            setSearchTerms(defaultSearchTerms(event.target.value));
+          }}
           disabled={tracks.isPending || tracks.isError || upload.isPending}
         >
           <option value="">Select a type</option>
@@ -273,23 +449,111 @@ function ResumeUploader() {
         type="button"
         className="resume-browse-button"
         onClick={() => inputRef.current?.click()}
-        disabled={!trackTag || tracks.isPending || tracks.isError || upload.isPending}
+        disabled={!trackTag || tracks.isPending || tracks.isError || upload.isPending || profile.isPending}
       >
         {upload.isPending ? "Uploading…" : "Browse files"}
       </button>
-      <p className="resume-upload-feedback" role="status" aria-live="polite">
-        {tracks.isError
-          ? `Could not load résumé types: ${tracks.error.message}`
-          : upload.isError
-            ? `Upload failed: ${upload.error.message}`
-            : upload.isSuccess
-              ? "Upload complete. Your résumé was added as a draft."
-              : !trackTag && !tracks.isPending
-                ? "Choose a résumé type to continue."
-                : ""}
-      </p>
+      {uploadError && <p className="resume-upload-feedback" role="alert">{uploadError}</p>}
+      {(showProfileForm || (profile.error instanceof ApiError && profile.error.status === 404 && trackTag)) && (
+        <form className="profile-details-form" onSubmit={saveProfile}>
+          <strong>Save your profile details</strong>
+          <p>These details are required once so the upload can redact your résumé safely.</p>
+          <input name="full_name" placeholder="Full name" required minLength={2} />
+          <input name="email" type="email" placeholder="Email address" required />
+          <input name="phone" placeholder="Phone (for example +1 555 123 4567)" required />
+          <input name="linkedin_url" type="url" placeholder="LinkedIn URL" required />
+          <input name="github_url" type="url" placeholder="GitHub URL (optional)" />
+          <input name="portfolio_url" type="url" placeholder="Portfolio URL (optional)" />
+          {profileError && <p className="resume-upload-feedback">{profileError}</p>}
+          <button type="submit" className="resume-browse-button">Save profile</button>
+        </form>
+      )}
+      {tracks.isError && <p className="resume-upload-feedback" role="alert">Could not load résumé types: {tracks.error.message}</p>}
+      {upload.isError && <p className="resume-upload-feedback" role="alert">Upload failed: {upload.error.message}</p>}
+      {!trackTag && !tracks.isPending && <p className="resume-upload-feedback">Choose a résumé type to continue.</p>}
+      {upload.data && (
+        <form className="profile-details-form search-preferences-form" onSubmit={startSearch}>
+          <strong>Résumé parsed — confirm it and choose your search</strong>
+          <p>Only confirmed résumés are used for matching. Review the parsed details, then set the jobs and location you want.</p>
+          <details>
+            <summary>Review parsed résumé details</summary>
+            <pre>{JSON.stringify(upload.data.parsed_json, null, 2)}</pre>
+          </details>
+          <label>Job titles (up to 3, comma-separated)
+            <input value={searchTerms} onChange={(event) => setSearchTerms(event.target.value)} required />
+          </label>
+          <label>City or region
+            <input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="e.g. Toronto or Remote" required />
+          </label>
+          <label>Country
+            <select value={country} onChange={(event) => setCountry(event.target.value as SearchProfileInput["country"])}>
+              <option value="india">India</option><option value="usa">United States</option><option value="uk">United Kingdom</option>
+              <option value="canada">Canada</option><option value="australia">Australia</option><option value="singapore">Singapore</option><option value="germany">Germany</option>
+            </select>
+          </label>
+          <label>Job type
+            <select value={jobType} onChange={(event) => setJobType(event.target.value as SearchProfileInput["job_type"])}>
+              <option value="fulltime">Full-time</option><option value="internship">Internship</option>
+              <option value="parttime">Part-time</option><option value="contract">Contract</option>
+            </select>
+          </label>
+          <fieldset>
+            <legend>Work modes</legend>
+            {(["remote", "hybrid", "onsite"] as const).map((mode) => (
+              <label key={mode}><input type="checkbox" checked={workModes.includes(mode)} onChange={() => {
+                setWorkModes((current) => current.includes(mode) ? current.filter((value) => value !== mode) : [...current, mode]);
+              }} />{mode}</label>
+            ))}
+          </fieldset>
+          <fieldset>
+            <legend>Job sites</legend>
+            {(["linkedin", "naukri", "indeed"] as const).map((site) => (
+              <label key={site}><input type="checkbox" checked={sites.includes(site)} onChange={() => {
+                setSites((current) => current.includes(site) ? current.filter((value) => value !== site) : [...current, site]);
+              }} />{site}</label>
+            ))}
+          </fieldset>
+          {findJobs.isError && <p className="resume-upload-feedback" role="alert">Could not start search: {findJobs.error.message}</p>}
+          {findJobs.data && <p className="resume-upload-feedback" role="status">
+            {findJobs.data.status === "running"
+              ? "Search started. We’ll show confirmed resume matches on your dashboard as results finish."
+              : `Search ${findJobs.data.status}. ${findJobs.data.stored_count} jobs found; check the dashboard for resume matches.`}
+          </p>}
+          <button type="submit" className="resume-browse-button" disabled={findJobs.isPending || upload.isPending}>
+            {findJobs.isPending ? "Starting search…" : "Confirm résumé & find jobs"}
+          </button>
+        </form>
+      )}
+      {!upload.data && !upload.isError && !tracks.isError && trackTag && !upload.isPending && (
+        <p className="resume-upload-feedback" role="status" aria-live="polite">
+          Select a PDF résumé to parse it. You’ll confirm it before any job matching starts.
+        </p>
+      )}
     </div>
   );
+}
+
+function defaultSearchTerms(trackTag: string) {
+  const defaults: Record<string, string> = {
+    ai_ml: "Machine Learning Engineer, AI Engineer",
+    frontend_web: "Frontend Developer, UI Engineer",
+    full_stack: "Full Stack Developer, Software Engineer",
+    cybersecurity: "Cybersecurity Analyst, Security Engineer",
+  };
+  return defaults[trackTag] ?? "";
+}
+
+function currencyForCountry(country: SearchProfileInput["country"]): SearchProfileInput["currency"] {
+  const currencies: Record<SearchProfileInput["country"], SearchProfileInput["currency"]> = {
+    india: "INR", usa: "USD", uk: "GBP", canada: "CAD", australia: "AUD", singapore: "SGD", germany: "EUR",
+  };
+  return currencies[country];
+}
+
+function remainingMatchCount(run: SearchRun) {
+  const matching = run.audit.matching;
+  if (typeof matching !== "object" || matching === null || !("remaining" in matching)) return 0;
+  return typeof matching.remaining === "number" ? matching.remaining : 0;
 }
 
 function ContactPage() {
@@ -331,7 +595,7 @@ function JobRow({ job }: { job: Job }) {
     <a className="recommendation" href={job.job_url} target="_blank" rel="noreferrer">
       <span className="company-mark small">{(job.company ?? "C").slice(0, 1)}</span>
       <div><strong>{job.title}</strong><span>{job.company ?? "Company"} <b>·</b> {job.location ?? "Remote"}</span></div>
-      <div className="recommendation-end"><strong>{job.salary_monthly_max ? `${job.salary_currency ?? "INR"} ${Math.round(job.salary_monthly_max).toLocaleString()}` : "Salary not listed"}</strong><span>{formatDate(job.date_posted)}</span></div>
+      <div className="recommendation-end"><strong>{job.match_score === null ? "Score unavailable" : `${job.match_score}% resume fit`}</strong><span>{formatDate(job.date_posted)}</span></div>
     </a>
   );
 }
@@ -347,10 +611,3 @@ function BrandMark() {
 function pageTitle(page: Page) {
   return ({ dashboard: "Dashboard", jobs: "Find jobs", applications: "Applications", resumes: "Resumes", contact: "Contact" })[page];
 }
-
-const fallbackJobs: Job[] = [
-  { title: "Senior Product Designer", company: "Linear", location: "Remote", work_mode: "Full-time", salary_monthly_max: null, salary_currency: "USD", date_posted: "2026-12-23", job_url: "#" } as Job,
-  { title: "Product Designer, Growth", company: "Notion", location: "New York, NY", work_mode: "Hybrid", salary_monthly_max: null, salary_currency: "USD", date_posted: "2026-12-22", job_url: "#" } as Job,
-  { title: "Design Systems Designer", company: "Figma", location: "San Francisco, CA", work_mode: "Hybrid", salary_monthly_max: null, salary_currency: "USD", date_posted: "2026-12-21", job_url: "#" } as Job,
-  { title: "Product Designer, Platform", company: "Webflow", location: "Remote", work_mode: "Full-time", salary_monthly_max: null, salary_currency: "USD", date_posted: "2026-12-20", job_url: "#" } as Job,
-];
