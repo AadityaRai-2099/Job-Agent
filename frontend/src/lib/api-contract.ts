@@ -9,3 +9,4 @@ export type Job = components["schemas"]["JobSummary"];
 export type JobList = components["schemas"]["JobList"];
 export type JobStats = components["schemas"]["JobStatsOut"];
 export type Site = components["schemas"]["SiteOut"];
+export type ResumeVersion = components["schemas"]["VersionOut"];

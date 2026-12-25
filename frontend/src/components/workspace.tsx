@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BriefcaseBusiness, LayoutDashboard, Search, ClipboardList, FileText,
@@ -14,6 +14,7 @@ type Page = "dashboard" | "jobs" | "applications" | "resumes" | "contact";
 
 export function Workspace({ user }: Props) {
   const [page, setPage] = useState<Page>("dashboard");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const queryClient = useQueryClient();
   const logout = useMutation({
     mutationFn: api.logout,
@@ -21,7 +22,7 @@ export function Workspace({ user }: Props) {
   });
 
   return (
-    <div className="waypoint-shell">
+    <div className={`waypoint-shell${sidebarOpen ? "" : " sidebar-hidden"}`}>
       <aside className="waypoint-sidebar">
         <div className="waypoint-logo"><BrandMark /><span>Waypoint</span></div>
         <nav className="waypoint-nav" aria-label="Primary navigation">
@@ -53,7 +54,13 @@ export function Workspace({ user }: Props) {
           </nav>
           <div className="top-actions">
             <button aria-label="Notifications" className="top-icon"><Bell size={16} /></button>
-            <button className="top-profile" aria-label="Open profile">
+            <button
+              className="top-profile"
+              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              aria-expanded={sidebarOpen}
+              title={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              onClick={() => setSidebarOpen((open) => !open)}
+            >
               {user.username.slice(0, 1).toUpperCase()} <ChevronDown size={14} />
             </button>
           </div>
@@ -75,7 +82,6 @@ function Dashboard({ onNavigate }: { onNavigate: (page: Page) => void }) {
   const jobs = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
   const profiles = useQuery({ queryKey: ["search-profiles"], queryFn: api.searchProfiles });
   const items = jobs.data?.items ?? [];
-  const [uploading, setUploading] = useState(false);
 
   return (
     <div className="page-stack">
@@ -85,8 +91,8 @@ function Dashboard({ onNavigate }: { onNavigate: (page: Page) => void }) {
           <div className="upload-drop" onDragOver={(event) => event.preventDefault()}>
             <span className="upload-icon"><Upload size={20} /></span>
             <strong>Upload your résumé</strong>
-            <p>PDF or DOCX, up to 10 MB</p>
-            <button onClick={() => setUploading(true)}>{uploading ? "File selected" : "Browse files"}</button>
+            <p>PDF, up to 5 MB</p>
+            <ResumeUploader />
           </div>
           {profiles.data?.[0] && (
             <div className="matched-profile">
@@ -212,10 +218,76 @@ function ResumesPage() {
         </div>
         <div className="resume-panel resume-upload">
           <strong>Add another résumé</strong>
-          <div className="resume-drop"><Upload size={20} /><p>Drag a PDF or DOCX here, or <button>browse for a file</button></p><span>Up to 10 MB</span></div>
+          <div className="resume-drop">
+            <Upload size={20} />
+            <p>Select the résumé type, then choose a PDF to upload.</p>
+            <span>PDF, up to 5 MB</span>
+            <ResumeUploader />
+          </div>
           <p className="privacy-note">Your résumés are private. Waypoint does not send them to employers on your behalf.</p>
         </div>
       </section>
+    </div>
+  );
+}
+
+function ResumeUploader() {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [trackTag, setTrackTag] = useState("");
+  const tracks = useQuery({ queryKey: ["tracks"], queryFn: api.tracks });
+  const upload = useMutation({
+    mutationFn: ({ file, tag }: { file: File; tag: string }) => api.uploadResume(file, tag),
+  });
+
+  function chooseFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (file && trackTag) upload.mutate({ file, tag: trackTag });
+    event.target.value = "";
+  }
+
+  return (
+    <div className="resume-uploader">
+      <label className="resume-track-picker">
+        Résumé type
+        <select
+          value={trackTag}
+          onChange={(event) => setTrackTag(event.target.value)}
+          disabled={tracks.isPending || tracks.isError || upload.isPending}
+        >
+          <option value="">Select a type</option>
+          {tracks.data?.map((track) => (
+            <option key={track.slug} value={track.slug}>{track.label}</option>
+          ))}
+        </select>
+      </label>
+      <input
+        ref={inputRef}
+        className="resume-file-input"
+        type="file"
+        accept=".pdf,application/pdf"
+        aria-label="Choose a PDF résumé"
+        tabIndex={-1}
+        onChange={chooseFile}
+      />
+      <button
+        type="button"
+        className="resume-browse-button"
+        onClick={() => inputRef.current?.click()}
+        disabled={!trackTag || tracks.isPending || tracks.isError || upload.isPending}
+      >
+        {upload.isPending ? "Uploading…" : "Browse files"}
+      </button>
+      <p className="resume-upload-feedback" role="status" aria-live="polite">
+        {tracks.isError
+          ? `Could not load résumé types: ${tracks.error.message}`
+          : upload.isError
+            ? `Upload failed: ${upload.error.message}`
+            : upload.isSuccess
+              ? "Upload complete. Your résumé was added as a draft."
+              : !trackTag && !tracks.isPending
+                ? "Choose a résumé type to continue."
+                : ""}
+      </p>
     </div>
   );
 }

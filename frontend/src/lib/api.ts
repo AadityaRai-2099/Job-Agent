@@ -7,6 +7,7 @@ import type {
   Site,
   Track,
   User,
+  ResumeVersion,
 } from "@/lib/api-contract";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "/api";
@@ -65,6 +66,16 @@ export const api = {
   jobs: () => request<JobList>("/jobs?limit=100&sort=newest"),
   stats: () => request<JobStats[]>("/jobs/stats"),
   tracks: () => request<Track[]>("/tracks"),
+  uploadResume: (file: File, trackTag: string) => {
+    const body = new FormData();
+    body.append("file", file);
+    body.append("track_tag", trackTag);
+    body.append("label", file.name.replace(/\.[^.]+$/, "") || "Uploaded résumé");
+    return request<ResumeVersion>("/resume-profiles/upload", {
+      method: "POST",
+      body,
+    });
+  },
   searchProfiles: () => request<SearchProfile[]>("/search/profiles"),
   runs: () => request<SearchRun[]>("/search/runs"),
   sites: () => request<Site[]>("/search/sites"),
